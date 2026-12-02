@@ -29,6 +29,9 @@ export const SHARDS = {
     timeoutMS: 120_000,
     mutate: [
       "src/stores/postgres-execution-lease.repository.ts",
+      "src/stores/postgres-lease-marks.repository.ts",
+      "src/stores/lease-marks.ts",
+      "src/stores/status-log.ts",
       "src/stores/fence.ts",
       "src/stores/cancel-fence.ts",
       "src/stores/outbound-calls/lease-state.ts",
@@ -46,6 +49,8 @@ export const SHARDS = {
     timeoutMS: 120_000,
     mutate: [
       "src/stores/postgres-fenced-effect.repository.ts",
+      "src/connection/ambient.ts",
+      "src/stores/outbound-calls/outbound-call-lookup.ts",
       "src/stores/key-entry.ts",
       "src/stores/postgres-outbound-call.repository.ts",
       "src/stores/outbound-calls/outbound-call-rows.ts",
@@ -76,6 +81,7 @@ export const SHARDS = {
       "src/stores/postgres-rate-limit.repository.ts",
       "src/stores/rate-limits/*.ts",
       "src/stores/postgres-child-execution-queue.repository.ts",
+      "src/stores/child-queue/*.ts",
     ],
     tests: [
       CONFORMANCE,
@@ -105,7 +111,7 @@ export const SHARDS = {
       "src/stores/postgres-a2a-direct-message.repository.ts",
       "src/stores/a2a-direct-messages/*.ts",
     ],
-    tests: [CONFORMANCE, "tests/stores/a2a-direct-message{,-clauses}.test.ts"],
+    tests: [CONFORMANCE, "tests/stores/a2a-direct-message{,-clauses,-rows}.test.ts"],
   },
   // the A2A task store (agbossjs/agboss#824): of two pods accepting one message exactly one claims
   // it, a task is saved once, the status moves by a compare-and-set on its version and never off a
@@ -132,7 +138,10 @@ export const SHARDS = {
   "execution-records": {
     timeoutMS: 120_000,
     mutate: ["src/stores/postgres-execution-record.repository.ts", "src/stores/records/*.ts"],
-    tests: [CONFORMANCE, "tests/stores/{execution-record*,minted-thread}.test.ts"],
+    tests: [
+      CONFORMANCE,
+      "tests/stores/{execution-record*,minted-thread,pause-answer-text}.test.ts",
+    ],
   },
   // the execution tree store (agbossjs/postgres#133, agbossjs/agboss#133): `saveIfAbsentInTree`, one `INSERT ... ON
   // CONFLICT DO NOTHING RETURNING`, is the only guard of every once-only key of a tree: the public `saveIfAbsent` of
@@ -147,8 +156,11 @@ export const SHARDS = {
   // and the version a branch of one checkpoint gets, which its blobs rely on
   checkpoints: {
     timeoutMS: 120_000,
-    mutate: ["src/stores/postgres-checkpoint-saver.ts"],
-    tests: [CONFORMANCE, "tests/stores/{checkpoint-saver,checkpoint-latest-by-step}.test.ts"],
+    mutate: ["src/stores/postgres-checkpoint-saver.ts", "src/stores/checkpoint-root.ts"],
+    tests: [
+      CONFORMANCE,
+      "tests/stores/{checkpoint-saver,checkpoint-latest-by-step,checkpoint-root,checkpoint-root-recorded,checkpoint-root-config}.test.ts",
+    ],
   },
   // the schema: the migrations, their history and its check, the checkpoint tables, the live-lease
   // guard of an upgrade and a migrating start's wait for leases to lapse (agbossjs/agboss#1104)
@@ -164,7 +176,7 @@ export const SHARDS = {
   "store-bound": {
     timeoutMS: 120_000,
     mutate: [
-      "src/connection/{outcome,known-failure,timed-client,timed-pool,transaction,query,connect-timeout,pool-options,tracked-client,once}.ts",
+      "src/connection/{outcome,known-failure,timed-client,timed-pool,transaction,query,connect-timeout,pool-options,tracked-client,once,utc-session}.ts",
       "src/stores/{unreadable,framework-json,nul-escape}.ts",
     ],
     tests: [
@@ -191,6 +203,9 @@ export const NON_SHARDED_SRC = new Set([
   "src/connection/postgres-connection.ts",
   "src/connection/settings.ts",
   "src/store-bundles.ts",
+  // the driver's options and the settings they resolve to, read once at start: wiring, no money-path decision
+  "src/driver.ts",
+  "src/connection/driver-settings.ts",
   "src/redaction.ts",
   // No compare-and-set, claim or once-only write in these two, so no guarantee of the bar to
   // mutate: the audit log is an append-only `INSERT` read back in the order of its time and its
@@ -200,6 +215,9 @@ export const NON_SHARDED_SRC = new Set([
   "src/stores/audit-log/audit-event-rows.ts",
   "src/stores/postgres-execution-history.repository.ts",
   "src/stores/history/history-rows.ts",
+  // the window of a paged listing (the cursor is a position the page gave): read by the history's
+  // paging tests, pure
+  "src/stores/listing-window.ts",
 ]);
 
 /** The shard `MUTATION_SHARD` names (default `fencing`); a name of none fails. */

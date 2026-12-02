@@ -43,9 +43,10 @@ PostgreSQL (`AGBOSS_POSTGRES_TEST_URL`) · api-extractor (`api/postgres.api.md`)
 
 ## Architecture
 
-- `src/connection/` — `PostgresConnection` (DI token, `deps: [ApplicationContext]`, or
-  `new PostgresConnection({ url })` in a script/test), its settings from the environment
-  (`postgresUrl: Secret`, `postgresPoolSize`, `postgresSchema`, `postgresSchemaSetup`), the connect bound (agbossjs/agboss#989: the URL's `connect_timeout`, else
+- `src/connection/` — `PostgresConnection` (DI token, `deps: [DATABASE_SETTINGS]`, or
+  `new PostgresConnection({ url })` in a script/test), its settings the application's `@DatabaseStorage`
+  (`PostgresDriver({ url, schema, poolSize, schemaSetup, timeouts })`) and nothing else — the environment is no
+  source of the connection (agbossjs/agboss#1324) —, the connect bound (agbossjs/agboss#989: the URL's `connect_timeout`, else
   `DEFAULT_CONNECT_TIMEOUT`, 10 s), the query helpers (rows
   as `unknown`, validated by each store) and the transaction helper (a pool of one never deadlocks).
 - `src/migrations/` — `migrations/NNNN_<name>.sql` read and checksummed, the history table, the
@@ -61,11 +62,16 @@ clock_timestamp())`, the parameter the test's clock only when `StoreClock.source
   (`attemptStartedAt`, `firstAttemptStartedAt`, `readAt`, agbossjs/agboss#658) are the time the
   fence read (`checkFence` answers it). Other times (records, retention) come from the
   application's clock, as parameters.
+- Times of a pause (agbossjs/agboss#1307): `Date`s in memory, `timestamptz` columns bound as `Date`s, every
+  time in a text column or JSON the `toISOString()` text (never a `Date` into `text`/`jsonb`: node-postgres
+  writes local time with an offset), read back canonical-only (`pauseRecordOfJson`, `instantOfText`);
+  an Invalid Date is refused first (`assertPauseInstants`, `assertValidInstant`); the rules are the
+  core's pure transitions, never restated; pool sessions are `timezone=UTC`.
 - `src/cli.ts` + `bin/agboss-postgres.js` — the command.
 - `tests/processes/` + `tests/fixtures/` — the two-process tests (#482 AC1–AC3, #483 AC1–AC4, the outbound charge, agbossjs/agboss#520 AC1):
   each instance a `node` child (`--import tsx`) running `ProcessApplication` on the test's schema,
   driven over stdin/stdout, serving A2A on a port of its own. Typed by `tsconfig.processes.json`
-  (the generated flow types stay out of the other tests).
+  and, with the generated flow types (`.agboss/types.d.ts`, `npm run check:types`), by `tsconfig.json`.
 
 ## Rules
 

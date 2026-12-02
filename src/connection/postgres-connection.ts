@@ -1,15 +1,10 @@
-import {
-  ApplicationContext,
-  EnvironmentField,
-  Injectable,
-  type OnDestroy,
-  type OnInit,
-} from "@agboss/core";
+import { Injectable, type OnDestroy, type OnInit } from "@agboss/core";
 import pg from "pg";
 import { z } from "zod";
 import { migrationsIn } from "../migrations/files.js";
-import { PostgresConnectionClosedError } from "../errors.js";
+import { PostgresConnectionClosedError, PostgresSettingsError } from "../errors.js";
 import { trackedClientOf } from "./tracked-client.js";
+import { requiredTransaction } from "./ambient.js";
 import { once } from "./once.js";
 import { PostgresListener, type PostgresListenerOptions } from "./listener.js";
 import { checkSchema } from "../migrations/schema-check.js";
@@ -19,10 +14,33 @@ import { TimedClient } from "./timed-client.js";
 import {
   checkedWatchLivenessOf,
   DEFAULT_WATCH_LIVENESS_SECONDS,
-  settingsOfEnvironment,
   type PostgresConnectionSettings,
 } from "./settings.js";
-import { SchemaSetup } from "@agboss/core/stores";
+import {
+  DATABASE_SETTINGS,
+  SchemaSetup,
+  type OnAbandon,
+  type ResolvedSettings,
+} from "@agboss/core/stores";
+import { settingsOfResolved } from "./driver-settings.js";
+
+/**
+ * The settings of a connection: the resolved settings of the application's `@DatabaseStorage` of
+ * `PostgresDriver` (agbossjs/agboss#1321), else the settings object a script or a test gave. An
+ * application with no PostgreSQL storage and no object is `PostgresSettingsError`: the
+ * environment is no source of the connection any more (agbossjs/agboss#1324).
+ */
+function settingsOf(
+  source: PostgresConnectionSettings | ResolvedSettings | undefined,
+): PostgresConnectionSettings {
+  if (source === undefined)
+    throw new PostgresSettingsError({
+      message:
+        "the PostgreSQL stores need the application's @DatabaseStorage({ driver: PostgresDriver({ url: secret(…) }) }) — the database they open",
+    });
+  if ("kind" in source) return settingsOfResolved(source);
+  return source;
+}
 
 const SchemaRow = z.object({ schema: z.string().nullable() });
 
@@ -65,31 +83,18 @@ export function listenerOf(
 }
 
 /**
- * The PostgreSQL database of one application instance: one `pg.Pool` (`postgresPoolSize`
- * connections, default 10) on the environment's `postgresUrl`, shared by every PostgreSQL store the
- * application lists — two instances open two pools to one database. Created by the container
- * (`deps: [ApplicationContext]`), or by a script or a test from its settings
- * (`new PostgresConnection({ url })`). Every connection of the pool works in the settings' `schema`
- * (`postgresSchema`; its `search_path`, agbossjs/agboss#891), else in the URL's `search_path`. At
+ * The PostgreSQL database of one application instance: one `pg.Pool` (`poolSize` connections,
+ * default 10) on the `url` of the application's `@DatabaseStorage({ driver: PostgresDriver({ url }) })`,
+ * shared by every PostgreSQL store the application lists — two instances open two pools to one
+ * database. Created by the container (`deps: [DATABASE_SETTINGS]`), or by a script or a test from
+ * its settings (`new PostgresConnection({ url })`). Every connection of the pool works in the
+ * settings' `schema` (its `search_path`, agbossjs/agboss#891), else in the URL's `search_path`. At
  * `onInit` it checks the schema (`SchemaSetup.MigrateOnStart` migrates it first) and, when the check
  * fails, ends the pool; at `onDestroy`, after its stores, it ends the pool. The DI token a subclass
  * of a PostgreSQL store names in its `deps`.
  */
-@Injectable({
-  deps: [ApplicationContext],
-  // checked at the application's assembly (agbossjs/agboss#511): a contract without postgresUrl
-  // fails with [environment.missing-field] before anything starts
-  environmentFields: {
-    postgresUrl: EnvironmentField.secret(),
-    postgresPoolSize: EnvironmentField.integer({ optional: true }),
-    postgresWatchLivenessSeconds: EnvironmentField.integer({ optional: true }),
-    postgresCommandTimeoutMs: EnvironmentField.integer({ optional: true }),
-    postgresIdleInTransactionTimeoutMs: EnvironmentField.integer({ optional: true }),
-    postgresSchema: EnvironmentField.text({ optional: true }),
-    postgresSchemaSetup: EnvironmentField.text({ optional: true }),
-  },
-})
-export class PostgresConnection implements OnInit, OnDestroy {
+@Injectable({ deps: [DATABASE_SETTINGS] })
+export class PostgresConnection implements OnInit, OnDestroy, OnAbandon {
   /** The instance's pool: every store's statements, every transaction's connection. */
   readonly pool: pg.Pool;
   readonly #settings: PostgresConnectionSettings;
@@ -97,13 +102,11 @@ export class PostgresConnection implements OnInit, OnDestroy {
   /** The pool's clients, from their making to their end (even one still connecting): what `onDestroy` drops by force. */
   readonly #clients = new Set<() => void>();
 
-  constructor(source: ApplicationContext | PostgresConnectionSettings) {
+  constructor(source?: PostgresConnectionSettings | ResolvedSettings) {
     // a copy: the caller changing its object after this line must not bypass the checks below, nor
     // change what the pool, the start and the watch read later (agbossjs/agboss#1129)
     this.#settings = Object.freeze({
-      ...(source instanceof ApplicationContext
-        ? settingsOfEnvironment(source.environment)
-        : source),
+      ...settingsOf(source),
     });
     checkedWatchLivenessOf(this.#settings.watchLivenessSeconds);
     SETTINGS.set(this, this.#settings);
@@ -127,6 +130,15 @@ export class PostgresConnection implements OnInit, OnDestroy {
    */
   schema(): Promise<string> {
     return this.#schema();
+  }
+
+  /**
+   * The transaction of the `runOnce` the caller is inside of (agbossjs/agboss#1317c): the effect's
+   * business rows are written through it and roll back with it on any uncaught error.
+   * `IdempotencyError.OutsideTransaction` outside one.
+   */
+  requireTransaction(): pg.PoolClient {
+    return requiredTransaction(this);
   }
 
   /** One `SELECT 1` (#300): every PostgreSQL store's `ping()`. Rejects when the database does not answer. */
@@ -164,10 +176,7 @@ export class PostgresConnection implements OnInit, OnDestroy {
    * still open — their owner was given up on by the stop — are dropped too: no socket is left.
    */
   async onDestroy(): Promise<void> {
-    CLOSED.add(this);
-    const listeners = LISTENERS.get(this);
-    for (const listener of [...(listeners ?? [])]) listener.destroy();
-    listeners?.clear();
+    this.#dropListeners();
     if (this.pool.ended) return;
     const ending = this.pool.end();
     const open = [...this.#clients];
@@ -175,6 +184,25 @@ export class PostgresConnection implements OnInit, OnDestroy {
     // with clients dropped the statements in flight reject and their holders release: not waited for
     if (open.length === 0) await ending;
     else ending.catch(() => undefined);
+  }
+
+  /**
+   * The stop's last resort (agbossjs/agboss#954, core `OnAbandon`): `onDestroy` was abandoned while
+   * it ran, so every socket it still holds is destroyed here, synchronously — the listeners and the
+   * pool's clients, idle or in use.
+   */
+  onAbandon(): void {
+    this.#dropListeners();
+    for (const drop of [...this.#clients]) drop();
+    if (!this.pool.ended) this.pool.end().catch(() => undefined);
+  }
+
+  /** No listener opens over the connection any more, and the ones open are destroyed. */
+  #dropListeners(): void {
+    CLOSED.add(this);
+    const listeners = LISTENERS.get(this);
+    for (const listener of [...(listeners ?? [])]) listener.destroy();
+    listeners?.clear();
   }
 
   async #currentSchema(): Promise<string> {

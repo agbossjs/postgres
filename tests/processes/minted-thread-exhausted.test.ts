@@ -1,19 +1,14 @@
 /**
  * agbossjs/agboss#613 on PostgreSQL, through the application's container: the record store mints
  * through the core's check around the listed generator, and its refusal after 100 taken ids is
- * `ThreadIdsExhaustedError` naming the project's class (`idGeneratorNameOf`), never the check's,
+ * `ExecutionError.ThreadIdsExhausted` naming the project's class (`idGeneratorNameOf`), never the check's,
  * never an id. Built with the public `createApp` on the test's own schema.
  */
-import { createApp, ThreadIdsExhaustedError, IdGenerator, Injectable } from "@agboss/core";
+import { createApp, IdGenerator, Injectable, ExecutionError } from "@agboss/core";
 import { generateKeyPairSync } from "node:crypto";
 import { beforeAll, describe, expect, it } from "vitest";
-import {
-  PostgresExecutionLeaseRepository,
-  PostgresExecutionRecordRepository,
-  PostgresFencedEffectRepository,
-  PostgresOutboundCallRepository,
-} from "../../src/index.js";
-import { storeLayoutOf } from "../fixtures/store-layout.application.js";
+import { PostgresExecutionRecordRepository } from "../../src/index.js";
+import { storageLayoutOf } from "../fixtures/store-layout.application.js";
 import { testDatabase } from "../support/database.js";
 
 const database = testDatabase();
@@ -38,17 +33,8 @@ beforeAll(() => {
 });
 
 describe("agbossjs/agboss#613: a minted thread id that never finds a free one, on PostgreSQL", () => {
-  it("through the core's check around the listed generator: ThreadIdsExhaustedError naming the project's class", async () => {
-    const app = await createApp(
-      storeLayoutOf([
-        StuckIdGenerator,
-        PostgresExecutionLeaseRepository,
-        PostgresFencedEffectRepository,
-        PostgresOutboundCallRepository,
-        PostgresExecutionRecordRepository,
-      ]),
-      { env: "process" },
-    );
+  it("through the core's check around the listed generator: ExecutionError.ThreadIdsExhausted naming the project's class", async () => {
+    const app = await createApp(storageLayoutOf([StuckIdGenerator]));
     try {
       const records = app.resolve<PostgresExecutionRecordRepository>(
         PostgresExecutionRecordRepository,
@@ -58,9 +44,9 @@ describe("agbossjs/agboss#613: a minted thread id that never finds a free one, o
 
       const refused = await records.createThread(thread).catch((error: unknown) => error);
 
-      expect(refused).toBeInstanceOf(ThreadIdsExhaustedError);
+      expect(refused).toBeInstanceOf(ExecutionError.ThreadIdsExhausted);
       expect(refused).toMatchObject({
-        code: "run.thread-ids-exhausted",
+        code: "execution.thread-ids-exhausted",
         generator: "StuckIdGenerator",
         tries: 100,
       });

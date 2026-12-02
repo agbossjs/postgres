@@ -8,13 +8,13 @@
  */
 import {
   createApp,
-  DtoValidationError,
   ExecutionAuditEventKind,
   LeaseTakeoverReason,
   OutboundCallStatus,
   type App,
   type ExecutionLease,
   type LeaseTakeoverRecord,
+  ValidationError,
 } from "@agboss/core";
 import { seconds } from "@agboss/core/units";
 import { generateKeyPairSync } from "node:crypto";
@@ -22,11 +22,10 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import {
   PostgresExecutionAuditLogRepository,
   PostgresExecutionLeaseRepository,
-  PostgresFencedEffectRepository,
   PostgresOutboundCallRepository,
 } from "../../src/index.js";
 import { testDatabase } from "../support/database.js";
-import { storeLayoutOf } from "../fixtures/store-layout.application.js";
+import { storageLayoutOf } from "../fixtures/store-layout.application.js";
 import { effectKeyForTesting } from "@agboss/core/testing/contracts";
 
 const database = testDatabase();
@@ -34,13 +33,6 @@ const database = testDatabase();
 /** The tenant and the root whose rows a lone surrogate would read on PostgreSQL. */
 const TENANT = "t�";
 const ROOT = "r�";
-
-const POSTGRES_STORES = [
-  PostgresExecutionLeaseRepository,
-  PostgresFencedEffectRepository,
-  PostgresOutboundCallRepository,
-  PostgresExecutionAuditLogRepository,
-];
 
 let app: App;
 
@@ -103,7 +95,7 @@ beforeAll(async () => {
   process.env.AGBOSS_PROCESS_MESH_PEER_KEY = generateKeyPairSync("ed25519")
     .publicKey.export({ type: "spki", format: "pem" })
     .toString();
-  app = await createApp(storeLayoutOf(POSTGRES_STORES), { env: "process" });
+  app = await createApp(storageLayoutOf());
   const lease = await app
     .resolve(PostgresExecutionLeaseRepository)
     .acquire(TENANT, "r1", seconds(30));
@@ -125,7 +117,7 @@ describe("agbossjs/agboss#568, #580 on PostgreSQL: a key's text at the operator'
 
     const status = OutboundCallStatus.Pending;
     expect(
-      (await calls.findAllByTenantIdAndStatus({ tenantId: "t\uD800", status, limit: 10 })).calls,
+      (await calls.findAllByTenantIdAndStatus({ tenantId: "t\uD800", status, limit: 10 })).items,
     ).toHaveLength(1);
     expect(
       await log.findAllByTenantIdAndRootExecutionIdOrderByOccurredAt("t\uD800", "r1"),
@@ -149,7 +141,7 @@ describe("agbossjs/agboss#568, #580 on PostgreSQL: a key's text at the operator'
     async (tenantId) => {
       for (const [read, made] of readsOf(tenantId, "r1")) {
         const error = await rejectionOf(made);
-        expect(error, read).toBeInstanceOf(DtoValidationError);
+        expect(error, read).toBeInstanceOf(ValidationError.DtoInvalid);
         const { message } = error as Error;
         expect(message, read).toContain("tenantId");
         expect(message, read).toContain("(lone-surrogate)");
@@ -163,7 +155,7 @@ describe("agbossjs/agboss#568, #580 on PostgreSQL: a key's text at the operator'
     async (rootExecutionId) => {
       for (const [read, made] of readsOf("default", rootExecutionId).slice(0, 2)) {
         const error = await rejectionOf(made);
-        expect(error, read).toBeInstanceOf(DtoValidationError);
+        expect(error, read).toBeInstanceOf(ValidationError.DtoInvalid);
         const { message } = error as Error;
         expect(message, read).toContain("rootExecutionId");
         expect(message, read).toContain("(lone-surrogate)");

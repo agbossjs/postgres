@@ -1,4 +1,5 @@
 import { PauseStatus, type PauseRecord } from "@agboss/core";
+import { assertPauseInstants } from "@agboss/core/stores";
 import type pg from "pg";
 import { z } from "zod";
 import { changesOf, firstRowOf, rowsOf } from "../../connection/query.js";
@@ -9,7 +10,7 @@ import { escapedJsonOf, unescapedJson } from "../nul-escape.js";
  * The pauses of `PostgresPausedExecutionRepository` (#267 S35): one row per pause, unique per step
  * key of a tree (agbossjs/agboss#663: a step key names no tree, migration 0020), the record as
  * `jsonb` — it is where a pause's fields are, `isSent` and `resolution` included. The columns the
- * queries filter on (`status`, `resolved_at`, and since 0031 `expires_at`, `remind_at`; `channel` is generated from the record, 0033, #1104)
+ * queries filter on (`status`, `resolved_at`, and since 0031 `expires_at`, `remind_at`; `target` is generated from the record, #1104)
  * are mirrored in it, so a read never needs them; `seq` is the monotonic insertion sequence the
  * pages follow. A transition of a pending pause is one statement — the status column compared and
  * set, the record patched with it — so of two instances exactly one changes it (`pause-changes.ts`).
@@ -42,6 +43,8 @@ export class PauseRows {
 
   /** The pause of the step in its tenant's tree when one exists, else `pause` saved — one insert, then a read. */
   async findOrCreate(pause: PauseRecord): Promise<PauseRecord> {
+    // a time a `Date` cannot keep (Invalid Date: `null` in the JSON, a syntax error as a column) is refused first
+    assertPauseInstants(pause);
     const inserted = await firstRowOf(
       this.pool,
       `INSERT INTO agboss_pauses (tenant_id, pause_id, step_key, root_execution_id, status,

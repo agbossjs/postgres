@@ -4,6 +4,7 @@ import type pg from "pg";
 import { z } from "zod";
 import { rowsOf } from "../../connection/query.js";
 import { inLongTransaction } from "../../connection/transaction.js";
+import { assertInstants } from "./pause-instants.js";
 import { recordOfRow } from "./pause-rows.js";
 
 /**
@@ -80,6 +81,7 @@ export class PauseScans {
     limit: number,
     after?: PauseScanAfter,
   ): Promise<readonly PauseRecord[]> {
+    assertInstants("pause scan", { at, after: after?.at });
     // the keyset (agbossjs/agboss#1070): past the last pause of the page before, in the scan's order
     const rows = await rowsOf(
       this.pool,
@@ -96,12 +98,17 @@ export class PauseScans {
   /**
    * The replacements of a reassignment still `Pending` and unsent, asked before `cutoff`, by
    * `(askedAt, tenant, pause)` with the keyset (agbossjs/agboss#946), on the partial index of 0035.
+   * The index and the compare are on the record's TEXT `askedAt` (`COLLATE "C"`, canonical ISO, so
+   * the text orders as the instant): the cutoff and the keyset's time are bound as
+   * `toISOString()` texts, never as `Date`s (node-postgres writes a `Date` in the process's local
+   * time with an offset, which does not sort as the instant).
    */
   async reassignedUnsentBefore(
     cutoff: Date,
     limit: number,
     after?: PauseScanAfter,
   ): Promise<readonly PauseRecord[]> {
+    assertInstants("pause scan", { cutoff, after: after?.at });
     const rows = await rowsOf(
       this.pool,
       `SELECT record FROM agboss_pauses
@@ -115,7 +122,7 @@ export class PauseScans {
       [
         cutoff.toISOString(),
         limit,
-        after?.at ?? null,
+        after?.at.toISOString() ?? null,
         after?.tenantId ?? null,
         after?.pauseId ?? null,
       ],
@@ -135,26 +142,60 @@ export class PauseScans {
   }
 
   /** One tenant's pauses `filter` selects, after the cursor. */
-  async ofTenant(
+  ofTenant(
     tenantId: string,
     filter: PauseFilter,
     after: string,
     limit: number,
   ): Promise<PausePage> {
+    return this.#page(tenantId, filter, after, limit);
+  }
+
+  /** Every tenant's pauses `filter` selects, after the cursor (`app.listPauses({ allTenants: true })`). */
+  ofAllTenants(filter: PauseFilter, after: string, limit: number): Promise<PausePage> {
+    return this.#page(undefined, filter, after, limit);
+  }
+
+  /**
+   * The page of the pauses `filter` selects — of `tenantId`, or (none given) of every tenant — by
+   * `seq`. Only the conditions the filter names are in the statement, so each reads its own index:
+   * the tenant's by `agboss_pauses_by_tenant`, an assignee by the GIN on the record's `assignees`
+   * (`@>`: any member of a pool matches), an external reference and a channel by theirs, a status
+   * alone by `agboss_pauses_by_status`.
+   */
+  async #page(
+    tenantId: string | undefined,
+    filter: PauseFilter,
+    after: string,
+    limit: number,
+  ): Promise<PausePage> {
+    assertInstants("pause filter", { expiresBefore: filter.expiresBefore });
+    const values: unknown[] = [after];
+    const clauses = ["seq > $1::bigint"];
+    const add = (clause: (placeholder: string) => string, value: unknown): void => {
+      values.push(value);
+      clauses.push(clause(`$${String(values.length)}`));
+    };
+    if (tenantId !== undefined) add((at) => `tenant_id = ${at}`, tenantId);
+    add((at) => `status = ANY(${at}::text[])`, [...filter.statuses]);
+    if (filter.target !== undefined) add((at) => `target = ${at}::text`, filter.target);
+    if (filter.expiresBefore !== undefined)
+      add(
+        (at) => `expires_at IS NOT NULL AND expires_at < ${at}::timestamptz`,
+        filter.expiresBefore,
+      );
+    if (filter.channel !== undefined)
+      add((at) => `(record ->> 'channel') = ${at}::text`, filter.channel);
+    if (filter.assignee !== undefined)
+      add((at) => `(record -> 'assignees') @> jsonb_build_array(${at}::text)`, filter.assignee);
+    if (filter.externalRef !== undefined)
+      add((at) => `(record ->> 'externalRef') = ${at}::text`, filter.externalRef);
+    values.push(limit + 1);
     const rows = await rowsOf(
       this.pool,
-      `SELECT record, seq FROM agboss_pauses WHERE tenant_id = $1 AND seq > $2::bigint
-         AND status = ANY($3::text[]) AND ($4::text IS NULL OR channel = $4)
-         AND ($5::timestamptz IS NULL OR (expires_at IS NOT NULL AND expires_at < $5))
-         ORDER BY seq LIMIT $6`,
-      [
-        tenantId,
-        after,
-        [...filter.statuses],
-        filter.channel ?? null,
-        filter.expiresBefore ?? null,
-        limit + 1,
-      ],
+      `SELECT record, seq FROM agboss_pauses WHERE ${clauses.join(" AND ")}
+         ORDER BY seq LIMIT $${String(values.length)}`,
+      values,
     );
     return pageOf(rows, limit);
   }
@@ -164,6 +205,7 @@ export class PauseScans {
    * cursor — the retention's log repair reads every page before the one removal (#939).
    */
   async closedBefore(cutoff: Date, after: string, limit: number): Promise<PausePage> {
+    assertInstants("pause scan", { cutoff });
     const rows = await rowsOf(
       this.pool,
       `SELECT p.record, p.seq FROM agboss_pauses p WHERE p.seq > $3::bigint AND ${REMOVABLE}
@@ -178,8 +220,9 @@ export class PauseScans {
    * row-locked first (a notice written to one meanwhile finishes before), and the removal reads the
    * mailboxes after the lock: a pause with a notice just written is kept.
    */
-  deleteClosedBefore(cutoff: Date): Promise<void> {
-    return inLongTransaction(this.pool, async (database) => {
+  async deleteClosedBefore(cutoff: Date): Promise<void> {
+    assertInstants("pause scan", { cutoff });
+    await inLongTransaction(this.pool, async (database) => {
       const candidates = KeysOf.parse(
         await rowsOf(
           database,

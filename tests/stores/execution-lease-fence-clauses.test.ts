@@ -1,11 +1,5 @@
 import { effectKeyForTesting } from "@agboss/core/testing/contracts";
-import {
-  ExecutionCancelFencedError,
-  ExecutionFencedError,
-  FencedEffectSettings,
-  StoreClock,
-  StoreTimeSource,
-} from "@agboss/core";
+import { StoreClock, StoreTimeSource, ExecutionError } from "@agboss/core";
 import { OutboundCallLeaseState } from "@agboss/core/stores";
 import { VirtualClock } from "@agboss/core/testing";
 import { hours, seconds } from "@agboss/core/units";
@@ -34,8 +28,8 @@ const clock = new StoreClock(StoreTimeSource.Test, virtual);
 function storesOn(url = database.url()) {
   const connection = connectionTo(url);
   return {
-    effects: new PostgresFencedEffectRepository(connection, clock, new FencedEffectSettings()),
-    leases: new PostgresExecutionLeaseRepository(connection, clock, new TestApplicationContext({})),
+    effects: new PostgresFencedEffectRepository(connection, clock),
+    leases: new PostgresExecutionLeaseRepository(connection, clock, new TestApplicationContext()),
     calls: new PostgresOutboundCallRepository(connection, clock),
   };
 }
@@ -62,7 +56,7 @@ describe("the fence of two trees that share a root id", () => {
       .runOnce(keyOf("tenant-a", "root-fence", own.token), () => ({ receipt: "r" }))
       .catch((error: unknown) => error);
 
-    expect(written).toBeInstanceOf(ExecutionFencedError);
+    expect(written).toBeInstanceOf(ExecutionError.Fenced);
   });
 
   it("reads its own tenant's cancel mark: another tenant's cancelled tree does not refuse it", async () => {
@@ -75,7 +69,7 @@ describe("the fence of two trees that share a root id", () => {
       .runOnce(keyOf("tenant-a", "root-cancel", own?.token ?? 0), () => ({ receipt: "r" }))
       .catch((error: unknown) => error);
 
-    expect(written).not.toBeInstanceOf(ExecutionCancelFencedError);
+    expect(written).not.toBeInstanceOf(ExecutionError.CancelFenced);
     expect(written).toMatchObject({ result: { receipt: "r" } });
   });
 

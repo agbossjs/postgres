@@ -2,14 +2,15 @@
  * `@agboss/postgres` (#482, #483): AGBoss's stores on PostgreSQL — several application instances,
  * each its own process with no shared disk, share execution trees, budgets, history, rate limits
  * and mesh requests on one database: a whole application on PostgreSQL alone.
- * List the stores in `@Application({ providers })` — all of them `...POSTGRES_STORES`; the
- * environment gives `postgresUrl` (a `Secret`), optionally `postgresPoolSize`, `postgresSchema`,
- * `postgresSchemaSetup`, `postgresAllowLiveLeases`, `postgresWatchLivenessSeconds`, `postgresCommandTimeoutMs` and
- * `postgresIdleInTransactionTimeoutMs` (agbossjs/agboss#928). The schema is migrated explicitly: `agboss-postgres migrate [--schema
- * <name>]` with `POSTGRES_URL` set in its environment (a Kubernetes Job), or
- * `migratePostgres({ url, schema })` — never the URL on a command line.
+ * Name the database once: `@DatabaseStorage({ driver: PostgresDriver({ url: secret("POSTGRES_URL") }) })`
+ * (optionally `schema`, `poolSize`, `schemaSetup` and `timeouts`, agbossjs/agboss#928); its stores
+ * are the package's. The schema is migrated explicitly: `agboss-postgres migrate [--schema <name>]`
+ * with `POSTGRES_URL` set in its environment (a Kubernetes Job), or `migratePostgres({ url, schema })`
+ * — never the URL on a command line.
  */
 export { PostgresConnection } from "./connection/postgres-connection.js";
+export { PostgresDriver, type PostgresDriverOptions } from "./driver.js";
+export { requirePostgresTransaction } from "./connection/ambient.js";
 export { DEFAULT_CONNECT_TIMEOUT } from "./connection/connect-timeout.js";
 export {
   DEFAULT_COMMAND_TIMEOUT,
@@ -24,6 +25,8 @@ export {
 export { SchemaSetup } from "@agboss/core/stores";
 export { POSTGRES_DURABLE_STORES, POSTGRES_STORES } from "./store-bundles.js";
 export { PostgresExecutionLeaseRepository } from "./stores/postgres-execution-lease.repository.js";
+// the layer `PostgresExecutionLeaseRepository` is built on (its public type names it)
+export { PostgresLeaseMarks } from "./stores/postgres-lease-marks.repository.js";
 export { PostgresExecutionTreeRepository } from "./stores/postgres-execution-tree.repository.js";
 export {
   migratePostgres,
