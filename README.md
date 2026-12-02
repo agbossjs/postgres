@@ -1,6 +1,6 @@
 # @agboss/postgres
 
-PostgreSQL stores for [AGBoss](https://github.com/agbossjs/agboss): several application instances —
+PostgreSQL stores for [AGBoss](https://github.com/agbossjs/agboss) — HarnessDSL, a typed language for agent harnesses, embedded in TypeScript and compiled to LangGraph. They are what makes its guarantees under failure hold across instances on a real database: several application instances —
 each its own process, no shared disk (pods on different Kubernetes nodes) — share execution trees on
 one PostgreSQL database. A pod that dies mid-run is taken over by another from its last checkpoint;
 children queued with `ChildPlacement.AnyInstance` are claimed by any instance, each exactly once; a

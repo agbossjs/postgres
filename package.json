@@ -1,7 +1,7 @@
 {
   "name": "@agboss/postgres",
   "version": "0.1.0",
-  "description": "PostgreSQL stores for AGBoss: several application instances share execution trees on one database — leases, records, trees, pauses, the child queue, checkpoints, fenced effects, the audit log, budgets, history, rate limits, mesh requests and outbound calls.",
+  "description": "PostgreSQL stores for AGBoss HarnessDSL: its guarantees under failure hold across application instances on one database — leases with fencing, fenced effects, shared budgets, the child queue, pauses, checkpoints and the audit log.",
   "type": "module",
   "license": "Apache-2.0",
   "publishConfig": {
@@ -18,6 +18,8 @@
   },
   "keywords": [
     "agboss",
+    "harnessdsl",
+    "agent-harness",
     "postgres",
     "postgresql",
     "langgraph",
