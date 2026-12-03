@@ -24,7 +24,7 @@ const config = (fields: Record<string, unknown>): RunnableConfig => ({
 
 /** The statements that set a row's root. */
 const rootStatements = (sent: readonly Sent[]): readonly Sent[] =>
-  sent.filter(({ sql }) => /^\s*UPDATE (checkpoints|checkpoint_writes) SET root_id/u.test(sql));
+  sent.filter(({ sql }) => /UPDATE (checkpoints|checkpoint_writes)( AS w)? SET root_id/u.test(sql));
 
 describe("PostgresCheckpointSaver.put answers the config with the root it was given", () => {
   it("names the root in the answer and stores it on the row, by thread, namespace and checkpoint id", async () => {
@@ -93,7 +93,7 @@ describe("PostgresCheckpointSaver.put answers the config with the root it was gi
     expect(rootStatements(sent)).toEqual([]);
   });
 
-  it("pending writes store the root of the config they are written under", async () => {
+  it("pending writes store the root of the config they are written under, on their task's rows", async () => {
     const { connection, sent } = recordedConnection([SCHEMA]);
     const saver = new PostgresCheckpointSaver(connection);
 
@@ -105,7 +105,7 @@ describe("PostgresCheckpointSaver.put answers the config with the root it was gi
 
     const [written] = rootStatements(sent);
     expect(written?.sql).toContain("UPDATE checkpoint_writes");
-    expect(written?.values).toEqual(["tree-1", "t-1", "", "c-5"]);
+    expect(written?.values).toEqual(["tree-1", "t-1", "", "c-5", "task-1"]);
   });
 
   it("pending writes with no checkpoint id or no root store none", async () => {
