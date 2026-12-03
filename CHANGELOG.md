@@ -149,7 +149,7 @@ status, limit, after? })` is keyset-paged on the row's identity `id`, its limit 
   migration 31"), so an operator could not tell whether `checkpoints_latest_by_step` had been built.
   Its last line now says it: `built index checkpoints_latest_by_step (<schema>)`, `index … is ready`
   (found valid), or `skipped index …: another run holds its build lock; run migrate again when it
-  ends`. `migratePostgres` returns the same in `MigrationReport.stepIndex` (`StepIndexResult`:
+ends`. `migratePostgres` returns the same in `MigrationReport.stepIndex` (`StepIndexResult`:
   `"built"`, `"present"`, `"skipped"`), unset when the run did not wait for the index (a start that
   migrates builds it in the background).
 
@@ -380,7 +380,7 @@ SKIP LOCKED` under a random token (two instances never claim one), acknowledges,
   migrate but does not own `checkpoints`, made the command print "the migration failed" and drop every
   `applied …` line, though the numbered migrations and LangGraph's setup had committed. It now lists
   what the run applied (or `nothing to apply …`), then prints `index checkpoints_latest_by_step
-  (<schema>) failed: <cause>; …` and exits 1 as before. An INVALID index the failed build left is
+(<schema>) failed: <cause>; …` and exits 1 as before. An INVALID index the failed build left is
   dropped when the session may; otherwise the next `migrate` drops it and builds the index again
   (reads are correct meanwhile, `latestByStep` slower). `migratePostgres` rejects with the new
   `PostgresStepIndexError` (`code: "postgres.step-index-failed"`, `report`: what the run applied), so a
@@ -391,7 +391,7 @@ SKIP LOCKED` under a random token (two instances never claim one), acknowledges,
   could wait for hours (44 s with a session idle in a transaction, the blocker's lifetime). The drop
   now runs under a `lock_timeout` of 3 seconds. When it gives up, the INVALID index stays, the run
   ends with exit 1 and the build's own cause, and the line says `an INVALID index
-  checkpoints_latest_by_step stays: the next migrate run drops and rebuilds it`
+checkpoints_latest_by_step stays: the next migrate run drops and rebuilds it`
   (`PostgresStepIndexError.invalidIndexLeft`). The drop at the start of the next run has the same
   bound. Both drops stay `CONCURRENTLY`: no write to `checkpoints` waits for them.
 - **The release changelog fold handles a BOM, lone-CR line endings and a failed run** (agbossjs/agboss#1118): a UTF-8 BOM before the version heading or CR-only line endings made `changelog-assemble` miss the section and write a second one (even for a released version); the file is now parsed as LF and written back in its own form, the written file is verified before it replaces CHANGELOG.md (a failed run leaves it byte-identical and keeps the fragments), a bullet with trailing spaces is not written twice, and the release checklist's static chain check also sees `a&&b` and `a &&\` and each block's first line.
