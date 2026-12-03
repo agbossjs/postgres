@@ -16,7 +16,13 @@ import { once } from "../connection/once.js";
 import { changesOf, rowsOf } from "../connection/query.js";
 import { inPoolTransaction } from "../connection/transaction.js";
 import { z } from "zod";
-import { checkpointIdOf, rootedRowOf, withRoot } from "./checkpoint-root.js";
+import {
+  checkpointIdOf,
+  ROOT_CHECKPOINT,
+  ROOT_WRITES,
+  rootedRowOf,
+  withRoot,
+} from "./checkpoint-root.js";
 
 const ThreadRow = z.object({ thread_id: z.string() });
 
@@ -89,7 +95,7 @@ export class PostgresCheckpointSaver extends BaseCheckpointSaver {
   ): Promise<RunnableConfig> {
     // the versions LangGraph passes, as they are: the core's contract passes them too (#511)
     const written = await (await this.#saver()).put(config, checkpoint, metadata, newVersions);
-    await this.#rooted(config, "checkpoints", checkpointIdOf(written));
+    await this.#rooted(ROOT_CHECKPOINT, config, checkpointIdOf(written));
     return withRoot(written, config);
   }
 
@@ -100,7 +106,7 @@ export class PostgresCheckpointSaver extends BaseCheckpointSaver {
     taskPath?: string,
   ): Promise<void> {
     await (await this.#saver()).putWrites(config, writes, taskId, taskPath);
-    await this.#rooted(config, "checkpoint_writes", checkpointIdOf(config));
+    await this.#rooted(ROOT_WRITES, config, checkpointIdOf(config), [taskId]);
   }
 
   /**
@@ -134,16 +140,22 @@ export class PostgresCheckpointSaver extends BaseCheckpointSaver {
     });
   }
 
-  /** Stores the tree's root execution id on the row just written (its config names it). */
-  async #rooted(config: RunnableConfig, table: string, checkpointId: unknown): Promise<void> {
+  /**
+   * Stores the tree's root execution id on the rows just written (its config names it): the
+   * checkpoint row of a `put`, the pending writes of the one task of a `putWrites` (`only`, its id).
+   */
+  async #rooted(
+    sql: string,
+    config: RunnableConfig,
+    checkpointId: unknown,
+    only: readonly string[] = [],
+  ): Promise<void> {
     const row = rootedRowOf(config, checkpointId);
     if (row === undefined) return;
-    await changesOf(
-      this.connection.pool,
-      `UPDATE ${table} SET root_id = $1 WHERE thread_id = $2 AND checkpoint_ns = $3
-       AND checkpoint_id = $4`,
-      [row.root, row.threadId, row.namespace, row.checkpointId],
-    );
+    await changesOf(this.connection.pool, sql, [
+      ...[row.root, row.threadId, row.namespace, row.checkpointId],
+      ...only,
+    ]);
   }
 
   /**

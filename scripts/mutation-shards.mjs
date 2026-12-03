@@ -159,7 +159,7 @@ export const SHARDS = {
     mutate: ["src/stores/postgres-checkpoint-saver.ts", "src/stores/checkpoint-root.ts"],
     tests: [
       CONFORMANCE,
-      "tests/stores/{checkpoint-saver,checkpoint-latest-by-step,checkpoint-root,checkpoint-root-recorded,checkpoint-root-config}.test.ts",
+      "tests/stores/{checkpoint-saver,checkpoint-latest-by-step,checkpoint-root,checkpoint-root-recorded,checkpoint-root-config,checkpoint-root-locks}.test.ts",
     ],
   },
   // the schema: the migrations, their history and its check, the checkpoint tables, the live-lease
