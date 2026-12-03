@@ -1,6 +1,6 @@
 {
   "name": "@agboss/postgres",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "description": "PostgreSQL stores for AGBoss HarnessDSL: its guarantees under failure hold across application instances on one database — leases with fencing, fenced effects, shared budgets, the child queue, pauses, checkpoints and the audit log.",
   "type": "module",
   "license": "Apache-2.0",
