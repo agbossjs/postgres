@@ -1,6 +1,10 @@
 import type { ClientBase } from "pg";
 import { z } from "zod";
-import { PostgresMigrationChangedError, PostgresSchemaTooNewError } from "../errors.js";
+import {
+  PostgresMigrationChangedError,
+  PostgresSchemaIncompatibleError,
+  PostgresSchemaTooNewError,
+} from "../errors.js";
 import { newestVersionOf, type MigrationFile } from "./files.js";
 
 /**
@@ -64,10 +68,26 @@ export function pendingMigrations(
   const expected = newestVersionOf(files);
   const newest = applied.at(-1)?.version ?? 0;
   if (newest > expected) throw new PostgresSchemaTooNewError({ applied: newest, expected });
+  assertSameBaseline(files, applied);
   for (const done of applied) {
     const file = files[done.version - 1];
     if (file?.name !== done.name || file.checksum !== done.checksum)
       throw new PostgresMigrationChangedError({ version: done.version, migration: done.name });
   }
   return files.filter((file) => file.version > newest);
+}
+
+/**
+ * The first migration applied is the package's baseline by name: a database another release made
+ * (the 0.1.1 baseline) is no schema this package reads, and nothing migrates it
+ * (`PostgresSchemaIncompatibleError`).
+ */
+export function assertSameBaseline(
+  files: readonly MigrationFile[],
+  applied: readonly AppliedMigration[],
+): void {
+  const found = applied.find((done) => done.version === 1)?.name;
+  const expected = files[0]?.name;
+  if (found !== undefined && expected !== undefined && found !== expected)
+    throw new PostgresSchemaIncompatibleError({ found, expected });
 }

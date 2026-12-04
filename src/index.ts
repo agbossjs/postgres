@@ -39,6 +39,7 @@ export {
   PostgresLedgerMarkMissingError,
   PostgresLiveLeasesError,
   PostgresMigrationChangedError,
+  PostgresSchemaIncompatibleError,
   PostgresSchemaMissingError,
   PostgresSchemaTooNewError,
   PostgresSettingsError,

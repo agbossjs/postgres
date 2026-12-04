@@ -66,6 +66,30 @@ export class PostgresSchemaTooNewError extends AGBossError {
   }
 }
 
+/**
+ * The database holds the schema of another release of this package: its first migration is not
+ * the baseline this package ships (0.1.2 starts from a clean `0001_baseline_0_1_2`, with no
+ * migration of the 0.1.1 schema, agbossjs/agboss#1453 decision 24). Nothing was read or written.
+ * Use an empty database or schema, or export what you need and recreate it.
+ */
+export class PostgresSchemaIncompatibleError extends AGBossError {
+  static override readonly code = "postgres.schema-incompatible" as const;
+  declare readonly code: typeof PostgresSchemaIncompatibleError.code;
+  override name = "PostgresSchemaIncompatibleError";
+  /** The name of the first migration the database holds. */
+  readonly found: string;
+  /** The name of the baseline this package ships. */
+  readonly expected: string;
+
+  constructor(versions: { readonly found: string; readonly expected: string }) {
+    super(
+      `the PostgreSQL schema was created by another release of @agboss/postgres (its first migration is ${versions.found}, this package's baseline is ${versions.expected}): there is no migration between releases of the 0.1 series — start on an empty database or schema`,
+    );
+    this.found = versions.found;
+    this.expected = versions.expected;
+  }
+}
+
 /** Which migration changed after it was applied. */
 export interface ChangedMigration {
   readonly version: number;

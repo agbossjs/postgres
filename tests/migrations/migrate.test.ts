@@ -10,7 +10,7 @@ import { freshSchema, onSchema, serverUrl, urlOnSchema } from "../support/databa
 import { migrationsFolder } from "../support/migration-folders.js";
 import { historyOf, schemaDumpOf, tablesOf } from "../support/schema-dump.js";
 
-const PACKAGE_MIGRATIONS = ["1:baseline_0_1_1"];
+const PACKAGE_MIGRATIONS = ["1:baseline_0_1_2"];
 
 /** Two later releases' migrations: the baseline is 0001, so the next ones are 0002 and 0003. */
 const LATER = {
@@ -134,7 +134,7 @@ describe("migratePostgres (AC5)", () => {
     const url = await freshSchema();
     await migratePostgres({ url });
     const changed = migrationsFolder({
-      "0001_baseline_0_1_1.sql": "CREATE TABLE edited_after_release (id integer);",
+      "0001_baseline_0_1_2.sql": "CREATE TABLE edited_after_release (id integer);",
       "0002_after_it.sql": "CREATE TABLE after_it (id integer);",
     });
 
@@ -144,7 +144,7 @@ describe("migratePostgres (AC5)", () => {
     expect(error).toMatchObject({
       code: "postgres.migration-changed",
       version: 1,
-      migration: "baseline_0_1_1",
+      migration: "baseline_0_1_2",
     });
     expect(await historyOf(url)).toEqual(PACKAGE_MIGRATIONS);
     expect(await tablesOf(url)).not.toContain("after_it");
@@ -155,7 +155,7 @@ describe("migratePostgres (AC5)", () => {
     await migratePostgres({ url });
     const sql = migrationsIn()[0]?.sql ?? "";
     const renamed = migrationsFolder({
-      "0001_baseline_0_1_1.sql": null,
+      "0001_baseline_0_1_2.sql": null,
       "0001_baseline.sql": sql,
     });
 
@@ -228,7 +228,7 @@ describe("migratePostgres (AC5)", () => {
     await expect(
       migrateWith({ url, signal: controller.signal }, migrationsIn(migrationsFolder(LATER))),
     ).rejects.toThrow("stopped after two migrations");
-    expect(await historyOf(url)).toEqual(["1:baseline_0_1_1", "2:second_release"]);
+    expect(await historyOf(url)).toEqual(["1:baseline_0_1_2", "2:second_release"]);
   });
 
   it("a search_path naming no existing schema fails the run, saying so", async () => {
