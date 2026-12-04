@@ -14,6 +14,7 @@ import { firstRowOf, changesOf } from "../../connection/query.js";
 import { inPoolTransaction } from "../../connection/transaction.js";
 import { escapedJsonOf } from "../nul-escape.js";
 import { appendNotices } from "./pause-notice-rows.js";
+import { pollColumnsOf } from "./pause-poll-columns.js";
 import { LOCKED_PAUSE, recordOfRow } from "./pause-rows.js";
 import { missed, transitioned } from "./pause-transition.js";
 
@@ -59,25 +60,31 @@ export class PauseTimerChanges {
 
   /**
    * The channel was asked (rule 2), whatever the pause's status: `isSent`, and — only when it was
-   * not yet — the notices `markSentChange` plans from the pause as it was read. `true` while the
-   * pause is `Pending`.
+   * not yet — the notices `markSentChange` plans from the pause as it was read, and, with
+   * `nextPollAt` (agbossjs/agboss#1492), the first poll of a pause still `Pending` (`next_poll_at`
+   * written with the record, the core's rule). `true` while the pause is `Pending`.
    */
   markSent(
     tenantId: string,
     pauseId: string,
     recipients: PauseRecipients,
     externalRef?: string,
+    nextPollAt?: Date,
   ): Promise<boolean> {
     return inPoolTransaction(this.pool, async (database) => {
       const read = await firstRowOf(database, LOCKED_PAUSE, [tenantId, pauseId]);
       if (read === undefined) return false;
       const before = recordOfRow(read);
       if (!before.isSent) {
-        const sent = markSentChange(before, recipients, externalRef);
+        const sent = markSentChange(before, recipients, externalRef, nextPollAt);
         const changed = await changesOf(
           database,
-          `UPDATE agboss_pauses SET record = $3::jsonb WHERE tenant_id = $1 AND pause_id = $2`,
-          [tenantId, pauseId, escapedJsonOf(sent.pause)],
+          `UPDATE agboss_pauses SET record = $3::jsonb, next_poll_at = $4::timestamptz,
+             poll_claimed_until = $5::timestamptz, poll_claim_token = $6::text,
+             poll_attempts = $7::integer, poll_consecutive_failures = $8::integer,
+             last_polled_at = $9::timestamptz
+           WHERE tenant_id = $1 AND pause_id = $2`,
+          [tenantId, pauseId, escapedJsonOf(sent.pause), ...pollColumnsOf(sent.pause)],
         );
         // read first under the row lock: any other count is damage, as in the core's SQLite store
         if (changed !== 1) throw new Error(missed({ tenantId, pauseId }));

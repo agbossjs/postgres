@@ -4,6 +4,7 @@ import type pg from "pg";
 import { firstRowOf, type Queryable } from "../../connection/query.js";
 import { inPoolTransaction } from "../../connection/transaction.js";
 import { escapedJsonOf } from "../nul-escape.js";
+import { pollColumnsOf } from "./pause-poll-columns.js";
 import { appendNotices } from "./pause-notice-rows.js";
 import { LOCKED_PAUSE, recordOfRow } from "./pause-rows.js";
 
@@ -35,9 +36,12 @@ export type Plan = (
   database: Queryable,
 ) => PauseTransition | undefined | Promise<PauseTransition | undefined>;
 
-/** The pause written as the transition made it: the status compared (`$3`), the columns mirroring the record set. */
+/** The pause written as the transition made it: the status compared (`$3`), the columns mirroring the record set — the six poll columns among them, so a change that closes the pause clears its poll. */
 const WRITE = `UPDATE agboss_pauses SET status = $4, resolved_at = $5::timestamptz,
-    expires_at = $6::timestamptz, remind_at = $7::timestamptz, record = $8::jsonb
+    expires_at = $6::timestamptz, remind_at = $7::timestamptz, record = $8::jsonb,
+    next_poll_at = $9::timestamptz, poll_claimed_until = $10::timestamptz,
+    poll_claim_token = $11::text, poll_attempts = $12::integer,
+    poll_consecutive_failures = $13::integer, last_polled_at = $14::timestamptz
   WHERE tenant_id = $1 AND pause_id = $2 AND status = $3 RETURNING record`;
 
 /** The pause as the transition left it, `Date`s bound as `timestamptz`, the record as its own JSON text. */
@@ -56,6 +60,7 @@ export async function writtenPause(
     after.expiresAt ?? null,
     after.remindAt ?? null,
     escapedJsonOf(after),
+    ...pollColumnsOf(after),
   ]);
   return row === undefined ? undefined : recordOfRow(row);
 }

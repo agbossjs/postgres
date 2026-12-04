@@ -331,6 +331,15 @@ CREATE TABLE IF NOT EXISTS agboss_pauses (
     expires_at timestamp with time zone,
     remind_at timestamp with time zone,
     target text GENERATED ALWAYS AS ((record ->> 'target'::text)) STORED,
+    -- the poll of a pause's channel (agbossjs/agboss#1492): timer metadata, no personal data, all NULL
+    -- on a pause its channel never polls; the record's JSON is the pause as the core reads it, these
+    -- mirror it (the scan reads next_poll_at and poll_claimed_until)
+    next_poll_at timestamp with time zone,
+    poll_claimed_until timestamp with time zone,
+    poll_claim_token text,
+    poll_attempts integer,
+    poll_consecutive_failures integer,
+    last_polled_at timestamp with time zone,
     CONSTRAINT agboss_pauses_pkey PRIMARY KEY (tenant_id, pause_id),
     CONSTRAINT agboss_pauses_seq_key UNIQUE (seq),
     CONSTRAINT agboss_pauses_tenant_id_root_execution_id_step_key_key UNIQUE (tenant_id, root_execution_id, step_key)
@@ -340,6 +349,7 @@ CREATE INDEX IF NOT EXISTS agboss_pauses_by_root ON agboss_pauses (tenant_id, ro
 CREATE INDEX IF NOT EXISTS agboss_pauses_by_tenant ON agboss_pauses (tenant_id, status, target, seq);
 CREATE INDEX IF NOT EXISTS agboss_pauses_open ON agboss_pauses (seq) WHERE (status = ANY (ARRAY['pending'::text, 'resolved'::text]));
 CREATE INDEX IF NOT EXISTS agboss_pauses_pending_by_expiry ON agboss_pauses (expires_at) WHERE ((status = 'pending'::text) AND (expires_at IS NOT NULL));
+CREATE INDEX IF NOT EXISTS agboss_pauses_pending_by_poll ON agboss_pauses (next_poll_at, tenant_id COLLATE "C", pause_id COLLATE "C") WHERE ((status = 'pending'::text) AND (next_poll_at IS NOT NULL));
 CREATE INDEX IF NOT EXISTS agboss_pauses_pending_by_reminder ON agboss_pauses (remind_at) WHERE ((status = 'pending'::text) AND (remind_at IS NOT NULL));
 CREATE INDEX IF NOT EXISTS agboss_pauses_reassigned_unsent ON agboss_pauses (((record ->> 'askedAt'::text)) COLLATE "C", tenant_id COLLATE "C", pause_id COLLATE "C") WHERE ((status = 'pending'::text) AND (record ? 'reassignedFrom'::text) AND ((record ->> 'isSent'::text) = 'false'::text));
 -- listPauses on the pause's own JSON (agbossjs/agboss#1307e): the cross-tenant look by status; an
