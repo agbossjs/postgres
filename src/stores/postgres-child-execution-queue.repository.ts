@@ -6,6 +6,7 @@ import {
   Injectable,
   Logger,
   LogLevel,
+  type ChildClaimEligibility,
   type ChildExecutionEnd,
   type ChildExecutionQueueWatch,
   type ChildExecutionQueueCounts,
@@ -15,10 +16,11 @@ import { listenerOf, PostgresConnection } from "../connection/postgres-connectio
 import { changesOf, firstRowOf, rowsOf } from "../connection/query.js";
 import {
   CHILD_QUEUED_CHANNEL,
-  CLAIM,
+  claimOf,
   childOf,
   DEPTH,
   DepthRow,
+  eligibleOf,
   SAVE,
 } from "./child-queue/child-queue-sql.js";
 
@@ -62,6 +64,10 @@ export class PostgresChildExecutionQueueRepository extends ChildExecutionQueueRe
       child.claimedAt ?? null,
       child.placement ?? null,
       child.excludeInstanceId ?? null,
+      child.buildId ?? null,
+      child.snapshotHash ?? null,
+      child.buildSequence ?? null,
+      child.entryKey ?? null,
     ]);
     return saved === 1;
   }
@@ -101,22 +107,30 @@ export class PostgresChildExecutionQueueRepository extends ChildExecutionQueueRe
     return row === undefined ? undefined : childOf(row);
   }
 
-  async claimFirstByStatusQueuedOrderByDepthDesc(): Promise<QueuedChildExecution | undefined> {
-    const row = await firstRowOf(this.connection.pool, CLAIM, [
+  async claimFirstByStatusQueuedOrderByDepthDesc(
+    eligibility?: ChildClaimEligibility,
+  ): Promise<QueuedChildExecution | undefined> {
+    const eligible = eligibleOf(eligibility, 4);
+    const row = await firstRowOf(this.connection.pool, claimOf(eligible.sql), [
       this.applicationContext.instanceId,
       this.clock.now(),
       this.applicationContext.instanceId,
+      ...eligible.parameters,
     ]);
     return row === undefined ? undefined : childOf(row);
   }
 
   /** The queued `IsolatedWorker` children, the deepest first, then the longest waiting. */
-  async findQueuedIsolatedWorkerChildren(limit: number): Promise<readonly QueuedChildExecution[]> {
+  async findQueuedIsolatedWorkerChildren(
+    limit: number,
+    eligibility?: ChildClaimEligibility,
+  ): Promise<readonly QueuedChildExecution[]> {
+    const eligible = eligibleOf(eligibility, 3);
     const rows = await rowsOf(
       this.connection.pool,
-      `SELECT * FROM agboss_child_execution_queue WHERE status = 'queued' AND placement = $1
+      `SELECT * FROM agboss_child_execution_queue WHERE status = 'queued' AND placement = $1 ${eligible.sql}
        ORDER BY depth DESC, queued_at LIMIT $2`,
-      [ChildPlacement.IsolatedWorker, limit],
+      [ChildPlacement.IsolatedWorker, limit, ...eligible.parameters],
     );
     return rows.map(childOf);
   }
@@ -125,11 +139,13 @@ export class PostgresChildExecutionQueueRepository extends ChildExecutionQueueRe
   async claimIsolatedWorkerByTenantIdAndExecutionId(
     tenantId: string,
     executionId: string,
+    eligibility?: ChildClaimEligibility,
   ): Promise<QueuedChildExecution | undefined> {
+    const eligible = eligibleOf(eligibility, 6);
     const row = await firstRowOf(
       this.connection.pool,
       `UPDATE agboss_child_execution_queue SET status = 'running', instance_id = $1, claimed_at = $2
-       WHERE tenant_id = $3 AND execution_id = $4 AND status = 'queued' AND placement = $5
+       WHERE tenant_id = $3 AND execution_id = $4 AND status = 'queued' AND placement = $5 ${eligible.sql}
        RETURNING *`,
       [
         this.applicationContext.instanceId,
@@ -137,6 +153,7 @@ export class PostgresChildExecutionQueueRepository extends ChildExecutionQueueRe
         tenantId,
         executionId,
         ChildPlacement.IsolatedWorker,
+        ...eligible.parameters,
       ],
     );
     return row === undefined ? undefined : childOf(row);
