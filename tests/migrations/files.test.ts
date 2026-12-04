@@ -84,7 +84,9 @@ describe("the package's migration files", () => {
     const old = [{ version: 1, name: "baseline_0_1_1", checksum: files[0]?.checksum ?? "" }];
 
     expect(() => pendingMigrations(files, old)).toThrow(PostgresSchemaIncompatibleError);
-    expect(() => assertSameBaseline(files, old)).toThrow(/baseline_0_1_1.*baseline_0_1_2/);
+    expect(() => {
+      assertSameBaseline(files, old);
+    }).toThrow(/baseline_0_1_1.*baseline_0_1_2/);
   });
 
   it("the baseline of this package, applied or not yet, is accepted", () => {

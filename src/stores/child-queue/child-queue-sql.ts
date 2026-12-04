@@ -54,12 +54,19 @@ export function childOf(row: unknown): QueuedChildExecution {
     failure: r.failure ?? undefined,
     placement: r.placement ?? undefined,
     excludeInstanceId: r.exclude_instance_id ?? undefined,
-    buildId: r.build_id ?? undefined,
-    snapshotHash: r.snapshot_hash ?? undefined,
-    buildSequence: r.build_sequence ?? undefined,
-    entryKey: r.entry_key ?? undefined,
+    ...buildOf(r),
   };
 }
+
+/** The build a queued child belongs to (agbossjs/agboss#1465): the four columns, absent when NULL. */
+const buildOf = (
+  r: z.infer<typeof QueueRow>,
+): Pick<QueuedChildExecution, "buildId" | "snapshotHash" | "buildSequence" | "entryKey"> => ({
+  buildId: r.build_id ?? undefined,
+  snapshotHash: r.snapshot_hash ?? undefined,
+  buildSequence: r.build_sequence ?? undefined,
+  entryKey: r.entry_key ?? undefined,
+});
 
 /**
  * What a child queued again keeps of its last run: nothing (no claim, no end, no failure). A

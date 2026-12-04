@@ -27,6 +27,7 @@ export { POSTGRES_DURABLE_STORES, POSTGRES_STORES } from "./store-bundles.js";
 export { PostgresExecutionLeaseRepository } from "./stores/postgres-execution-lease.repository.js";
 // the layer `PostgresExecutionLeaseRepository` is built on (its public type names it)
 export { PostgresLeaseMarks } from "./stores/postgres-lease-marks.repository.js";
+export { PostgresErasureLeases } from "./stores/postgres-erasure-leases.repository.js";
 export { PostgresExecutionTreeRepository } from "./stores/postgres-execution-tree.repository.js";
 export {
   migratePostgres,
@@ -55,6 +56,7 @@ export { PostgresExecutionRecordRepository } from "./stores/postgres-execution-r
 export { PostgresPausedExecutionRepository } from "./stores/postgres-paused-execution.repository.js";
 // the layers `PostgresPausedExecutionRepository` is built on (its public type names them)
 export { PostgresPauseQueryRepository } from "./stores/postgres-pause-queries.repository.js";
+export { PostgresPausePollRepository } from "./stores/postgres-pause-polls.repository.js";
 export { PostgresPausedRunRepository } from "./stores/postgres-paused-runs.repository.js";
 export { PostgresChildExecutionQueueRepository } from "./stores/postgres-child-execution-queue.repository.js";
 export { PostgresCheckpointSaver } from "./stores/postgres-checkpoint-saver.js";

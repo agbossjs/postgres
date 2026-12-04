@@ -11,7 +11,7 @@ import { z } from "zod";
 import { PostgresConnection } from "../connection/postgres-connection.js";
 import { changesOf, firstRowOf, type Parameters } from "../connection/query.js";
 import { inPoolTransaction } from "../connection/transaction.js";
-import { PostgresLeaseMarks } from "./postgres-lease-marks.repository.js";
+import { PostgresErasureLeases } from "./postgres-erasure-leases.repository.js";
 import { remainingSql, storeNow, storeNowOf } from "./store-time.js";
 
 /**
@@ -198,7 +198,7 @@ const TakenRow = z
  * `postgresUrl`; a lost connection rejects the call, and the core's holder hands the tree over.
  */
 @Injectable({ deps: [PostgresConnection, StoreClock, ApplicationContext] })
-export class PostgresExecutionLeaseRepository extends PostgresLeaseMarks {
+export class PostgresExecutionLeaseRepository extends PostgresErasureLeases {
   /** One transactional backend with the other PostgreSQL stores (agbossjs/agboss#526). */
   static override readonly store: StoreDescriptor = { backend: "postgres" };
   constructor(

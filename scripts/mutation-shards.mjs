@@ -31,6 +31,7 @@ export const SHARDS = {
       "src/stores/postgres-execution-lease.repository.ts",
       "src/stores/postgres-lease-marks.repository.ts",
       "src/stores/lease-marks.ts",
+      "src/stores/framework-hold.ts",
       "src/stores/status-log.ts",
       "src/stores/fence.ts",
       "src/stores/cancel-fence.ts",
@@ -69,6 +70,7 @@ export const SHARDS = {
       "src/stores/postgres-paused-execution.repository.ts",
       "src/stores/postgres-paused-runs.repository.ts",
       "src/stores/postgres-pause-queries.repository.ts",
+      "src/stores/postgres-pause-polls.repository.ts",
       "src/stores/paused/*.ts",
     ],
     tests: [CONFORMANCE, "tests/stores/{pause*,paused*}.test.ts"],
@@ -137,7 +139,11 @@ export const SHARDS = {
   // memory rely on
   "execution-records": {
     timeoutMS: 120_000,
-    mutate: ["src/stores/postgres-execution-record.repository.ts", "src/stores/records/*.ts"],
+    mutate: [
+      "src/stores/postgres-execution-record.repository.ts",
+      "src/stores/records/*.ts",
+      "src/stores/builds/*.ts",
+    ],
     tests: [
       CONFORMANCE,
       "tests/stores/{execution-record*,minted-thread,pause-answer-text}.test.ts",
@@ -221,6 +227,8 @@ export const NON_SHARDED_SRC = new Set([
   "src/redaction.ts",
   // No compare-and-set, claim or once-only write in these: the audit log is an append-only `INSERT` read
   // back in the order of its time and its identity; the history's row reader only parses what a row holds
+  // the erasure state of the lease store is not written yet (agbossjs/postgres#92): every call refuses, nothing to mutate
+  "src/stores/postgres-erasure-leases.repository.ts",
   "src/stores/postgres-execution-audit-log.repository.ts",
   "src/stores/audit-log/audit-event-rows.ts",
   "src/stores/history/history-rows.ts",

@@ -1,5 +1,6 @@
 import { HoldReason, InterruptMode, StoreClock, StoreTimeSource } from "@agboss/core";
 import { VirtualClock } from "@agboss/core/testing";
+import { seconds } from "@agboss/core/units";
 import { describe, expect, it } from "vitest";
 import { PostgresExecutionLeaseRepository } from "../../src/index.js";
 import { testDatabase } from "../support/database.js";
@@ -25,7 +26,7 @@ const tree = (root: string) => ({ tenantId: "acme", rootExecutionId: root });
 describe("the framework hold on the lease row", () => {
   it("raised once: the first reason and build stay, the epoch counts the raises, the fence rises", async () => {
     const leases = leasesOn(database.url());
-    const lease = await leases.acquire("acme", "held-1", 60_000);
+    const lease = await leases.acquire("acme", "held-1", seconds(60));
     expect(lease?.token).toBe(1);
 
     const first = await leases.raiseFrameworkHold(tree("held-1"), {

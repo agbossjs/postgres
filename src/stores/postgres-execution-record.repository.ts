@@ -60,8 +60,9 @@ export class PostgresExecutionRecordRepository extends ExecutionRecordRepository
     private readonly idGenerator: IdGenerator,
   ) {
     super();
+    this.#builds = postgresBuildStore(() => connection.pool, clock);
   }
-  #builds: BuildStore | undefined;
+  readonly #builds: BuildStore;
 
   ping(): Promise<void> {
     return this.connection.ping();
@@ -163,7 +164,6 @@ export class PostgresExecutionRecordRepository extends ExecutionRecordRepository
   }
   /** The snapshot and build store (agbossjs/agboss#1465): ranks, liveness, each execution's build. */
   get builds(): BuildStore {
-    this.#builds ??= postgresBuildStore(this.connection.pool, this.clock);
     return this.#builds;
   }
   recentOriginals(workflow: string, limit: number): Promise<Turn[]> {

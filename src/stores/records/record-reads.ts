@@ -1,7 +1,7 @@
 import type { ExecutionRecordStatus, Turn } from "@agboss/core";
 import type { ExecutionRecordStatusQuery, Page } from "@agboss/core/stores";
 import { rowsOf, type Queryable } from "../../connection/query.js";
-import { RECORD_COLUMNS, RECORD_COLUMNS_OF_R, recordsOf } from "./record-rows.js";
+import { RECORD_COLUMNS, recordsOf } from "./record-rows.js";
 
 /** The reads of records: by thread, by id, by status (recovery), by prompt version. Oldest first. */
 

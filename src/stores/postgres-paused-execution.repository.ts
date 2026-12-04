@@ -1,32 +1,20 @@
-import {
-  Clock,
-  Injectable,
-  type HoldShift,
-  type PauseCancellation,
-  type PauseRecord,
-} from "@agboss/core";
-import {
-  holdShiftChange,
-  type PauseAnswer,
+import { Clock, Injectable, type PauseCancellation, type PauseRecord } from "@agboss/core";
+import type {
+  PauseAnswer,
   PauseExpiry,
   PauseNoticeFacts,
   PauseNoticeKind,
   PauseReassignmentChange,
   PauseRecipients,
-  PauseScanAfter,
   PauseSeen,
   PauseTimeoutChange,
   PauseUntakenResolution,
-  PollSchedule,
 } from "@agboss/core/stores";
 import { PostgresConnection } from "../connection/postgres-connection.js";
-import { transitioned } from "./paused/pause-transition.js";
 import { PauseChanges } from "./paused/pause-changes.js";
-import { PausePollChanges } from "./paused/pause-poll-changes.js";
 import { reassigned } from "./paused/pause-reassign.js";
-import { assertScanLimit, PauseScans } from "./paused/pause-scans.js";
 import { PauseTimerChanges } from "./paused/pause-timer-changes.js";
-import { PostgresPauseQueryRepository } from "./postgres-pause-queries.repository.js";
+import { PostgresPausePollRepository } from "./postgres-pause-polls.repository.js";
 
 /**
  * `PausedExecutionRepository` on PostgreSQL, contract v2 (#265, #267 S35, #482, agbossjs/agboss#936):
@@ -41,7 +29,7 @@ import { PostgresPauseQueryRepository } from "./postgres-pause-queries.repositor
  * resumed on any. On the application's `@DatabaseStorage({ driver: PostgresDriver({ url }) })`.
  */
 @Injectable({ deps: [PostgresConnection, Clock] })
-export class PostgresPausedExecutionRepository extends PostgresPauseQueryRepository {
+export class PostgresPausedExecutionRepository extends PostgresPausePollRepository {
   markSentByTenantIdAndPauseId(
     tenantId: string,
     pauseId: string,
@@ -55,83 +43,6 @@ export class PostgresPausedExecutionRepository extends PostgresPauseQueryReposit
       recipients,
       externalRef,
       nextPollAt,
-    );
-  }
-
-  /**
-   * The open pause's deadlines moved later at a framework hold's lift (agbossjs/agboss#1458), once per
-   * hold epoch: the core's rule over the pause row-locked and read, written over its status with the
-   * epoch it records (`shiftedHoldEpoch`) — a lift retried after a crash finds it recorded and
-   * changes nothing. No notice.
-   */
-  shiftForHoldByTenantIdAndPauseId(
-    tenantId: string,
-    pauseId: string,
-    shift: HoldShift,
-  ): Promise<PauseRecord | undefined> {
-    return transitioned(this.connection.pool, { tenantId, pauseId }, (pause) =>
-      holdShiftChange(pause, shift),
-    );
-  }
-
-  async findDuePolls(
-    at: Date,
-    limit: number,
-    after?: PauseScanAfter,
-  ): Promise<readonly PauseRecord[]> {
-    assertScanLimit(limit);
-    return new PauseScans(this.connection.pool).duePolls(at, limit, after);
-  }
-
-  claimPoll(
-    tenantId: string,
-    pauseId: string,
-    now: Date,
-    claimUntil: Date,
-    claimToken: string,
-  ): Promise<PauseRecord | undefined> {
-    return new PausePollChanges(this.connection.pool).claim(
-      tenantId,
-      pauseId,
-      now,
-      claimUntil,
-      claimToken,
-    );
-  }
-
-  reschedulePoll(
-    tenantId: string,
-    pauseId: string,
-    claimToken: string,
-    schedule: PollSchedule,
-  ): Promise<boolean> {
-    return new PausePollChanges(this.connection.pool).reschedule(
-      tenantId,
-      pauseId,
-      claimToken,
-      schedule,
-    );
-  }
-
-  releasePoll(tenantId: string, pauseId: string, claimToken: string): Promise<boolean> {
-    return new PausePollChanges(this.connection.pool).release(tenantId, pauseId, claimToken);
-  }
-
-  resolveOnPollByTenantIdAndPauseId(
-    tenantId: string,
-    pauseId: string,
-    answer: PauseAnswer,
-    at: Date,
-    recipients: PauseRecipients,
-    claimToken: string,
-  ): Promise<PauseRecord | undefined> {
-    return new PausePollChanges(this.connection.pool).resolve(
-      tenantId,
-      pauseId,
-      answer,
-      at,
-      recipients,
-      claimToken,
     );
   }
 
