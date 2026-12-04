@@ -1,4 +1,10 @@
-import { ComponentKind, ExecutionHistoryStatus, type ExecutionHistoryRecord } from "@agboss/core";
+import {
+  ComponentKind,
+  ExecutionHistoryStatus,
+  type ExecutionAnomalyMark,
+  type ExecutionFeedbackEntry,
+  type ExecutionHistoryRecord,
+} from "@agboss/core";
 import { CostCategory } from "@agboss/core/stores";
 import { usd } from "@agboss/core/units";
 import { describe, expect, it } from "vitest";
@@ -46,6 +52,7 @@ const recordOf = (
   pauses: [],
   compensations: [],
   toolCalls: [],
+  retrievals: [],
   steps: [],
   executionId,
   rootExecutionId: executionId,
@@ -67,6 +74,8 @@ const recordOf = (
   },
   input: { text: "where is order 7?", count: 7, nested: [{ deep: true }] },
   contexts: { tenant: { tenantId: "acme" }, execution: {} },
+  feedback: [],
+  anomalies: [],
   ...fields,
 });
 
@@ -74,6 +83,9 @@ const DAY = {
   from: new Date("2026-01-05T00:00:00.000Z"),
   to: new Date("2026-01-06T00:00:00.000Z"),
 };
+
+const FEEDBACK: ExecutionFeedbackEntry = { recordedAt: NINE, score: 1, kind: "thumbs", tags: [] };
+const ANOMALY: ExecutionAnomalyMark = { code: "slow", markedAt: NINE };
 
 const idsOf = (records: readonly ExecutionHistoryRecord[]): string[] =>
   records.map((record) => record.executionId);
@@ -123,7 +135,7 @@ describe("PostgresExecutionHistoryRepository", () => {
     ]);
   });
 
-  it("a tenant's period in pages: an offset past the end gives nothing, a start at its end is out", async () => {
+  it("a tenant's period in pages by the keyset: no offset, a start at its end is out, a foreign cursor is a RangeError", async () => {
     const history = historyOn();
     const at = (hour: string) => `2026-01-05T${hour}:00:00.000Z`;
     for (const [id, hour] of [
@@ -137,7 +149,7 @@ describe("PostgresExecutionHistoryRepository", () => {
     );
 
     const page = (cursor: string | undefined, limit: number) =>
-      history.findAllByTenantIdAndStartedAtBetween({
+      history.query({
         tenantId: "paged",
         from: DAY.from,
         to: DAY.to,
@@ -147,12 +159,12 @@ describe("PostgresExecutionHistoryRepository", () => {
 
     const first = await page(undefined, 2);
     expect(idsOf(first.items)).toEqual(["page-1", "page-2"]);
-    expect(first.nextCursor).toBe("2");
+    expect(first.nextCursor).toBeDefined();
     const last = await page(first.nextCursor, 2);
     expect(idsOf(last.items)).toEqual(["page-3"]);
     expect(last.nextCursor).toBeUndefined();
-    expect((await page("3", 2)).items).toEqual([]);
     await expect(page("x", 2)).rejects.toThrow(RangeError);
+    await expect(page(undefined, 0)).rejects.toThrow(RangeError);
   });
 
   it("a row that is not a history record is refused when read, never handed to the framework", async () => {
@@ -160,8 +172,8 @@ describe("PostgresExecutionHistoryRepository", () => {
     await onSchema(
       database.url(),
       `INSERT INTO agboss_execution_history
-         (tenant_id, execution_id, thread_id, started_at, record)
-       VALUES ('acme', 'bad', 'thread-bad', now(), $1::jsonb)`,
+         (tenant_id, execution_id, thread_id, started_at, started_ms, workflow, route, status, record)
+       VALUES ('acme', 'bad', 'thread-bad', now(), 0, 'w', 'r', 'lost', $1::jsonb)`,
       [JSON.stringify({ ...recordOf("bad"), status: "lost" })],
     );
 
@@ -179,10 +191,11 @@ describe("PostgresExecutionHistoryRepository", () => {
     await expect(down.findByTenantIdAndExecutionId("acme", "down")).rejects.toThrow();
     await expect(down.findAllByExecutionId("down")).rejects.toThrow();
     await expect(down.findAllByTenantIdAndThreadId("acme", "t")).rejects.toThrow();
-    await expect(
-      down.findAllByTenantIdAndStartedAtBetween({ tenantId: "acme", from: DAY.from, to: DAY.to }),
-    ).rejects.toThrow();
-    await expect(down.findAllByStartedAtBetween({ from: DAY.from, to: DAY.to })).rejects.toThrow();
+    await expect(down.query({ tenantId: "acme", from: DAY.from, to: DAY.to })).rejects.toThrow();
+    await expect(down.appendFeedback("acme", "down", FEEDBACK)).rejects.toThrow();
+    await expect(down.markAnomaly("acme", "down", ANOMALY)).rejects.toThrow();
+    await expect(down.compactPayloadsBefore(DAY.to)).rejects.toThrow();
+    await expect(down.deleteRunning("acme", "down")).rejects.toThrow();
     await expect(down.deleteExpired(DAY.to)).rejects.toThrow();
   });
 });

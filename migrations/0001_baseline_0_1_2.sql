@@ -128,20 +128,39 @@ CREATE TABLE IF NOT EXISTS agboss_cost_max_spend (
     CONSTRAINT agboss_cost_max_spend_pkey PRIMARY KEY (budget, scope, scope_key)
 );
 
+-- The kept root executions (agbossjs/agboss#1030, #865). The record is the jsonb; the columns beside it
+-- are what the history is found, ordered and paged by. The order is (started_ms, tenant_id, execution_id)
+-- byte-wise (COLLATE "C", UTF-8 byte order as the core's keyset), never an OFFSET. feedback_count and
+-- anomaly_count mirror the record's arrays (the filters, and the compaction's check, read them);
+-- payload_compacted mirrors the record's flag. started_ms never changes after the first save.
 CREATE TABLE IF NOT EXISTS agboss_execution_history (
-    tenant_id text NOT NULL,
-    execution_id text NOT NULL,
+    tenant_id text NOT NULL COLLATE "C",
+    execution_id text NOT NULL COLLATE "C",
     thread_id text NOT NULL,
     started_at timestamp with time zone NOT NULL,
+    started_ms bigint NOT NULL,
     ended_at timestamp with time zone,
+    workflow text NOT NULL,
+    route text NOT NULL,
+    status text NOT NULL,
+    feedback_count integer DEFAULT 0 NOT NULL,
+    anomaly_count integer DEFAULT 0 NOT NULL,
+    payload_compacted boolean DEFAULT false NOT NULL,
     record jsonb NOT NULL,
-    CONSTRAINT agboss_execution_history_pkey PRIMARY KEY (tenant_id, execution_id)
+    CONSTRAINT agboss_execution_history_pkey PRIMARY KEY (tenant_id, execution_id),
+    CONSTRAINT agboss_execution_history_counts_check CHECK ((feedback_count >= 0 AND anomaly_count >= 0))
 );
 CREATE INDEX IF NOT EXISTS agboss_execution_history_by_ended_at ON agboss_execution_history (ended_at) WHERE (ended_at IS NOT NULL);
+CREATE INDEX IF NOT EXISTS agboss_execution_history_compactable ON agboss_execution_history (ended_at, tenant_id, execution_id) WHERE (ended_at IS NOT NULL AND NOT payload_compacted AND feedback_count = 0 AND anomaly_count = 0);
 CREATE INDEX IF NOT EXISTS agboss_execution_history_by_execution_id ON agboss_execution_history (execution_id);
-CREATE INDEX IF NOT EXISTS agboss_execution_history_by_started_at ON agboss_execution_history (started_at, execution_id COLLATE "C");
-CREATE INDEX IF NOT EXISTS agboss_execution_history_by_tenant_started_at ON agboss_execution_history (tenant_id, started_at, execution_id COLLATE "C");
-CREATE INDEX IF NOT EXISTS agboss_execution_history_by_thread ON agboss_execution_history (tenant_id, thread_id, started_at);
+CREATE INDEX IF NOT EXISTS agboss_execution_history_keyset ON agboss_execution_history (started_ms, tenant_id, execution_id);
+CREATE INDEX IF NOT EXISTS agboss_execution_history_by_tenant_keyset ON agboss_execution_history (tenant_id, started_ms, execution_id);
+CREATE INDEX IF NOT EXISTS agboss_execution_history_by_workflow_keyset ON agboss_execution_history (workflow, started_ms, tenant_id, execution_id);
+CREATE INDEX IF NOT EXISTS agboss_execution_history_by_route_keyset ON agboss_execution_history (route, started_ms, tenant_id, execution_id);
+CREATE INDEX IF NOT EXISTS agboss_execution_history_by_status_keyset ON agboss_execution_history (status, started_ms, tenant_id, execution_id);
+CREATE INDEX IF NOT EXISTS agboss_execution_history_with_feedback ON agboss_execution_history (started_ms, tenant_id, execution_id) WHERE (feedback_count > 0);
+CREATE INDEX IF NOT EXISTS agboss_execution_history_with_anomaly ON agboss_execution_history (started_ms, tenant_id, execution_id) WHERE (anomaly_count > 0);
+CREATE INDEX IF NOT EXISTS agboss_execution_history_by_thread ON agboss_execution_history (tenant_id, thread_id, started_ms);
 
 CREATE TABLE IF NOT EXISTS agboss_execution_ids (
     execution_id text NOT NULL COLLATE pg_catalog."C",

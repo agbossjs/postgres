@@ -143,6 +143,18 @@ export const SHARDS = {
       "tests/stores/{execution-record*,minted-thread,pause-answer-text}.test.ts",
     ],
   },
+  // the execution history (agbossjs/agboss#1030, #865): the save that keeps the stored row's feedback,
+  // anomalies and first start, the atomic append of feedback and of one anomaly mark per code, the
+  // payload compaction that never strips a row with either, and the keyset of the filtered query
+  "execution-history": {
+    timeoutMS: 120_000,
+    mutate: [
+      "src/stores/postgres-execution-history.repository.ts",
+      "src/stores/history/history-statements.ts",
+      "src/stores/history/history-search.ts",
+    ],
+    tests: [CONFORMANCE, "tests/stores/execution-history*.test.ts"],
+  },
   // the execution tree store (agbossjs/postgres#133, agbossjs/agboss#133): `saveIfAbsentInTree`, one `INSERT ... ON
   // CONFLICT DO NOTHING RETURNING`, is the only guard of every once-only key of a tree: the public `saveIfAbsent` of
   // user code in any execution (a child on any instance, no lease of the root) and the child-failure claim of passes
@@ -207,17 +219,14 @@ export const NON_SHARDED_SRC = new Set([
   "src/driver.ts",
   "src/connection/driver-settings.ts",
   "src/redaction.ts",
-  // No compare-and-set, claim or once-only write in these two, so no guarantee of the bar to
-  // mutate: the audit log is an append-only `INSERT` read back in the order of its time and its
-  // identity, and the history is a last-write-wins upsert read by period; their order and paging
-  // are read by the contracts and tests/stores, and a shard would be worth it only for those reads
+  // No compare-and-set, claim or once-only write in these: the audit log is an append-only `INSERT` read
+  // back in the order of its time and its identity; the history's row reader only parses what a row holds
   "src/stores/postgres-execution-audit-log.repository.ts",
   "src/stores/audit-log/audit-event-rows.ts",
-  "src/stores/postgres-execution-history.repository.ts",
   "src/stores/history/history-rows.ts",
-  // the window of a paged listing (the cursor is a position the page gave): read by the history's
-  // paging tests, pure
-  "src/stores/listing-window.ts",
+  // the stand-in of a pure rule the core does not export to a store yet (agbossjs/agboss#865): the
+  // core's own shards mutate the rules; deleted when the export lands
+  "src/stores/history/history-standins.ts",
 ]);
 
 /** The shard `MUTATION_SHARD` names (default `fencing`); a name of none fails. */
