@@ -11,6 +11,10 @@ import {
   type MirroredLease,
 } from "@agboss/core/stores";
 import type {
+  FrameworkHold,
+  FrameworkHoldRequest,
+  HeldTreePage,
+  HeldTreeQuery,
   InterruptMode,
   NewStatusTransition,
   PauseMarks,
@@ -24,6 +28,7 @@ import type { PostgresConnection } from "../connection/postgres-connection.js";
 import { changesOf, firstRowOf } from "../connection/query.js";
 import { inPoolTransaction } from "../connection/transaction.js";
 import { markCancel } from "./cancel-fence.js";
+import { clearHold, heldTreesOf, latchHoldLift, raiseHold } from "./framework-hold.js";
 import { liftPause, markPause, markStop, marksOf, pauseMarksOf, stopOf } from "./lease-marks.js";
 import { storeNowOf } from "./store-time.js";
 
@@ -48,8 +53,8 @@ const SYNC = `INSERT INTO agboss_execution_leases AS lease (tenant_id, root_exec
   ON CONFLICT (tenant_id, root_execution_id) DO UPDATE SET
     holder_instance_id = EXCLUDED.holder_instance_id, token = EXCLUDED.token,
     expires_at = EXCLUDED.expires_at, released = false, yielded = false, superseded = false,
-    fenced_through_token = CASE WHEN $6::boolean AND lease.is_externally_paused
-      AND lease.external_pause_mode = 'immediate'
+    fenced_through_token = CASE WHEN $6::boolean AND ((lease.is_externally_paused
+      AND lease.external_pause_mode = 'immediate') OR lease.hold_reason IS NOT NULL)
       THEN GREATEST(COALESCE(lease.fenced_through_token, 0), EXCLUDED.token)
       ELSE lease.fenced_through_token END
   WHERE NOT lease.finished AND (lease.token < EXCLUDED.token OR
@@ -160,5 +165,28 @@ export abstract class PostgresLeaseMarks
 
   pauseOf(tree: ExecutionTree): Promise<PauseMarks> {
     return pauseMarksOf(this.connection.pool, tree);
+  }
+
+  raiseFrameworkHold(
+    tree: ExecutionTree,
+    request: FrameworkHoldRequest,
+    transition?: NewStatusTransition,
+  ): Promise<FrameworkHold> {
+    const write = { request, now: storeNowOf(this.clock), at: this.clock.now(), transition };
+    return inPoolTransaction(this.connection.pool, (client) => raiseHold(client, tree, write));
+  }
+
+  latchHoldLift(tree: ExecutionTree): Promise<FrameworkHold | undefined> {
+    const now = storeNowOf(this.clock);
+    return inPoolTransaction(this.connection.pool, (client) => latchHoldLift(client, tree, now));
+  }
+
+  clearFrameworkHold(tree: ExecutionTree, transition?: NewStatusTransition): Promise<void> {
+    const write = { now: storeNowOf(this.clock), at: this.clock.now(), transition };
+    return inPoolTransaction(this.connection.pool, (client) => clearHold(client, tree, write));
+  }
+
+  listFrameworkHolds(query: HeldTreeQuery): Promise<HeldTreePage> {
+    return heldTreesOf(this.connection.pool, query);
   }
 }

@@ -244,6 +244,14 @@ CREATE TABLE IF NOT EXISTS agboss_execution_leases (
     external_pause_reason text,
     external_pause_mode text,
     fenced_through_token integer,
+    -- the framework's hold of the tree (agbossjs/agboss#1458, ADR-0040): its own slot beside the operator's pause;
+    -- hold_epoch only rises, a raised hold fences the root lease's token (fenced_through_token)
+    hold_reason text,
+    hold_build text,
+    held_at timestamp with time zone,
+    lift_at timestamp with time zone,
+    hold_epoch integer DEFAULT 0 NOT NULL,
+    CONSTRAINT agboss_execution_leases_hold_check CHECK (((hold_reason IS NULL) = (held_at IS NULL))),
     CONSTRAINT agboss_execution_leases_token_check CHECK ((token >= 0)),
     CONSTRAINT agboss_execution_leases_stop_mode_check CHECK ((stop_mode IS NULL OR stop_mode = ANY (ARRAY['after-step'::text, 'immediate'::text]))),
     CONSTRAINT agboss_execution_leases_pause_mode_check CHECK ((external_pause_mode IS NULL OR external_pause_mode = ANY (ARRAY['after-step'::text, 'immediate'::text]))),
@@ -252,6 +260,8 @@ CREATE TABLE IF NOT EXISTS agboss_execution_leases (
 
 -- #1341d: the status history of a thread, one row per change, written in the transaction of the
 -- change (a lease's mark, a record's status write). `seq` is 1 for the thread's first change.
+CREATE INDEX IF NOT EXISTS agboss_execution_leases_held ON agboss_execution_leases (tenant_id COLLATE "C", root_execution_id COLLATE "C") WHERE (hold_reason IS NOT NULL);
+
 CREATE TABLE IF NOT EXISTS agboss_thread_status_transitions (
     tenant_id text NOT NULL,
     thread_id text NOT NULL,

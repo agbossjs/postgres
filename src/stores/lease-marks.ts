@@ -12,6 +12,7 @@ import { z } from "zod";
 import { changesOf, firstRowOf } from "../connection/query.js";
 import { escapedText, unescapedText } from "./nul-escape.js";
 import { seedTreeRow } from "./cancel-fence.js";
+import { HOLD_COLUMNS, HoldColumns, holdOfRow } from "./framework-hold.js";
 import { appendStatus } from "./status-log.js";
 import { storeNow } from "./store-time.js";
 
@@ -34,7 +35,7 @@ const NOW = storeNow(3);
 /** The row the marks of a tree read, locked for the write that follows. */
 const ROW_LOCK = "FOR UPDATE";
 
-const MarksRow = z.object({
+const MarksRow = HoldColumns.extend({
   is_cancelled: z.boolean(),
   stop_mode: z.enum(InterruptMode).nullable(),
   is_externally_paused: z.boolean(),
@@ -44,7 +45,7 @@ const MarksRow = z.object({
 });
 
 const MARK_COLUMNS = `cancel_requested_at IS NOT NULL AS is_cancelled, stop_mode, is_externally_paused,
-  external_pause_reason, external_pause_mode, fenced_through_token`;
+  external_pause_reason, external_pause_mode, fenced_through_token, ${HOLD_COLUMNS}`;
 
 const readMarks = async (database: Pick<PoolClient, "query">, tree: Tree, lock: string) => {
   const row = await firstRowOf(
@@ -57,6 +58,7 @@ const readMarks = async (database: Pick<PoolClient, "query">, tree: Tree, lock: 
 };
 
 const pauseOf = (row: z.infer<typeof MarksRow>): PauseMarks => ({
+  ...(holdOfRow(row) === undefined ? {} : { hold: holdOfRow(row) }),
   ...(row.is_externally_paused
     ? {
         pause: {
