@@ -128,11 +128,6 @@ describe("deleteIdleThreads", () => {
       ["running", "paused", "queued"],
       ["run-1"],
     ]);
-    const scores = sent.find(({ sql }) => sql.includes("DELETE FROM agboss_execution_scores"));
-    expect(squeezed(scores?.sql ?? "")).toBe(
-      "DELETE FROM agboss_execution_scores WHERE record_id IN (SELECT id FROM agboss_execution_records WHERE tenant_id = $1 AND thread_id = $2)",
-    );
-    expect(scores?.values).toEqual(["acme", "thread-1"]);
   });
 
   it("a thread a live record came back to is kept: nothing of it is deleted", async () => {

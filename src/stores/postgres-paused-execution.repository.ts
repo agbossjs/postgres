@@ -5,8 +5,9 @@ import {
   type PauseCancellation,
   type PauseRecord,
 } from "@agboss/core";
-import type {
-  PauseAnswer,
+import {
+  holdShiftChange,
+  type PauseAnswer,
   PauseExpiry,
   PauseNoticeFacts,
   PauseNoticeKind,
@@ -19,7 +20,6 @@ import type {
   PollSchedule,
 } from "@agboss/core/stores";
 import { PostgresConnection } from "../connection/postgres-connection.js";
-import { holdShiftChange } from "./paused/hold-shift-standin.js";
 import { transitioned } from "./paused/pause-transition.js";
 import { PauseChanges } from "./paused/pause-changes.js";
 import { PausePollChanges } from "./paused/pause-poll-changes.js";

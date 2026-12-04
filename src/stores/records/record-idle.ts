@@ -70,12 +70,6 @@ async function deleteRowsOf(
   await forgottenStatus(client, thread);
   await changesOf(
     client,
-    `DELETE FROM agboss_execution_scores WHERE record_id IN
-       (SELECT id FROM agboss_execution_records WHERE tenant_id = $1 AND thread_id = $2)`,
-    [tenantId, threadId],
-  );
-  await changesOf(
-    client,
     "DELETE FROM agboss_pause_answers WHERE tenant_id = $1 AND root_execution_id = ANY($2::text[])",
     [tenantId, runs],
   );

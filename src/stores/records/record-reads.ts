@@ -83,25 +83,6 @@ export async function recordsByVersion(
   );
 }
 
-/** Answered records without a score, of one prompt version or of all. */
-export async function unscoredRecords(
-  database: Queryable,
-  workflow: string,
-  promptVersion: string | undefined,
-  limit: number,
-): Promise<Turn[]> {
-  return recordsOf(
-    await rowsOf(
-      database,
-      `SELECT ${RECORD_COLUMNS_OF_R} FROM agboss_execution_records r WHERE r.workflow = $1
-       AND ($2::text IS NULL OR r.prompt_version = $2) AND r.status = 'answered'
-       AND NOT EXISTS (SELECT 1 FROM agboss_execution_scores s WHERE s.record_id = r.id)
-       ORDER BY r.seq LIMIT $3`,
-      [workflow, promptVersion ?? null, limit],
-    ),
-  );
-}
-
 /** The newest `limit` original answered records of a workflow, oldest first. */
 export async function recentOriginalRecords(
   database: Queryable,

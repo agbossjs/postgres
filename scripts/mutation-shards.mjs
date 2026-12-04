@@ -224,9 +224,6 @@ export const NON_SHARDED_SRC = new Set([
   "src/stores/postgres-execution-audit-log.repository.ts",
   "src/stores/audit-log/audit-event-rows.ts",
   "src/stores/history/history-rows.ts",
-  // the stand-in of a pure rule the core does not export to a store yet (agbossjs/agboss#865): the
-  // core's own shards mutate the rules; deleted when the export lands
-  "src/stores/history/history-standins.ts",
 ]);
 
 /** The shard `MUTATION_SHARD` names (default `fencing`); a name of none fails. */

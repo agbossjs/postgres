@@ -5,7 +5,7 @@ import {
   ExecutionRecordStatus,
   IdGenerator,
   Injectable,
-  type ConfigSnapshot,
+  type BuildStore,
   type NewSummary,
   type NewThread,
   type NewTurn,
@@ -25,15 +25,19 @@ import {
   type StatusContext,
 } from "@agboss/core/stores";
 import { PostgresConnection } from "../connection/postgres-connection.js";
+import { postgresBuildStore } from "./builds/postgres-build-store.js";
 import { pauseAnswerOfJson } from "./framework-json.js";
 import { completeRecord } from "./records/record-complete.js";
 import { completeUnlessInterrupted } from "./records/record-interrupt.js";
 import * as memories from "./records/record-memory.js";
 import * as reads from "./records/record-reads.js";
-import * as scores from "./records/record-scores.js";
 import * as writes from "./records/record-writes.js";
 import { deleteIdleThreads } from "./records/record-idle.js";
 import { forgottenStatus, historyOf } from "./status-log.js";
+
+/** The refusal of a removed turn-scoring method. */
+const scoringRemoved = (): Error =>
+  new Error("turn scoring is removed in 0.1.2: this store has no scores table");
 
 /** How many minted ids a new thread tries before it gives up (agbossjs/agboss#550). */
 const MINTED_THREAD_TRIES = 100;
@@ -57,6 +61,8 @@ export class PostgresExecutionRecordRepository extends ExecutionRecordRepository
   ) {
     super();
   }
+  #builds: BuildStore | undefined;
+
   ping(): Promise<void> {
     return this.connection.ping();
   }
@@ -141,29 +147,24 @@ export class PostgresExecutionRecordRepository extends ExecutionRecordRepository
   byVersion(workflow: string, promptVersion: string, limit: number): Promise<Turn[]> {
     return reads.recordsByVersion(this.connection.pool, workflow, promptVersion, limit);
   }
-  unscored(workflow: string, promptVersion: string | undefined, limit: number): Promise<Turn[]> {
-    return reads.unscoredRecords(this.connection.pool, workflow, promptVersion, limit);
+  // TODO(core-863): the turn-scoring methods leave the core's contract (agbossjs/agboss#863, spec answer 3);
+  // the clean 0.1.2 schema has no agboss_execution_scores, so until the core removes them these refuse.
+  unscored(): Promise<Turn[]> {
+    return Promise.reject(scoringRemoved());
   }
-  saveScore(recordId: string, judge: string, score: number): Promise<void> {
-    return scores.saveScore(this.connection.pool, recordId, judge, score, this.clock.now());
+  saveScore(): Promise<void> {
+    return Promise.reject(scoringRemoved());
   }
-  meanScore(recordIds: readonly string[]): Promise<number | null> {
-    return scores.meanScoreOf(this.connection.pool, recordIds);
+  meanScore(): Promise<number | null> {
+    return Promise.reject(scoringRemoved());
   }
-  summary(workflow: string): Promise<VersionScore[]> {
-    return scores.versionScoresOf(this.connection.pool, workflow);
+  summary(): Promise<VersionScore[]> {
+    return Promise.reject(scoringRemoved());
   }
-  rememberConfig(
-    workflow: string,
-    version: string,
-    hash: string,
-    snapshot: string,
-  ): Promise<{ readonly drift: boolean }> {
-    const now = this.clock.now();
-    return scores.rememberConfig(this.connection.pool, workflow, version, hash, snapshot, now);
-  }
-  configSnapshots(workflow: string, version: string): Promise<ConfigSnapshot[]> {
-    return scores.configSnapshotsOf(this.connection.pool, workflow, version);
+  /** The snapshot and build store (agbossjs/agboss#1465): ranks, liveness, each execution's build. */
+  get builds(): BuildStore {
+    this.#builds ??= postgresBuildStore(this.connection.pool, this.clock);
+    return this.#builds;
   }
   recentOriginals(workflow: string, limit: number): Promise<Turn[]> {
     return reads.recentOriginalRecords(this.connection.pool, workflow, limit);

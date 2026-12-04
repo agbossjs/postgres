@@ -80,19 +80,67 @@ CREATE TABLE IF NOT EXISTS agboss_child_execution_queue (
     failure text,
     placement text,
     exclude_instance_id text,
+    -- the build a queued child belongs to (agbossjs/agboss#1465): a worker claims it only when its own build can continue it
+    build_id text,
+    snapshot_hash text,
+    build_sequence integer,
+    entry_key text,
     CONSTRAINT agboss_child_execution_queue_pkey PRIMARY KEY (tenant_id, execution_id)
 );
 CREATE INDEX IF NOT EXISTS agboss_child_execution_queue_by_root ON agboss_child_execution_queue (tenant_id, root_execution_id);
 CREATE INDEX IF NOT EXISTS agboss_child_execution_queue_claims ON agboss_child_execution_queue (status, depth DESC, queued_at);
 
-CREATE TABLE IF NOT EXISTS agboss_config_versions (
-    workflow text NOT NULL,
-    version text NOT NULL,
-    hash text NOT NULL,
-    snapshot text NOT NULL,
-    first_seen timestamp with time zone NOT NULL,
-    CONSTRAINT agboss_config_versions_pkey PRIMARY KEY (workflow, version, hash)
+-- The snapshot and build store (agbossjs/agboss#1465, ADR-0043; it subsumes 0.1.1's agboss_config_versions):
+-- a resume snapshot once per (application, hash); the builds with their rank (monotonic per application,
+-- a rollback's activate moves it to MAX + 1) and each workflow's (version, configHash), where drift is read;
+-- one liveness row per instance; and the build each root execution started under and was last taken by.
+-- Hashes are compared byte-wise (COLLATE "C"). Ranks are assigned under a per-application advisory lock.
+CREATE TABLE IF NOT EXISTS agboss_snapshots (
+    application_name text NOT NULL COLLATE "C",
+    snapshot_hash text NOT NULL COLLATE "C",
+    snapshot_format_version integer NOT NULL,
+    payload_json text NOT NULL,
+    created_at timestamp with time zone NOT NULL,
+    CONSTRAINT agboss_snapshots_pkey PRIMARY KEY (application_name, snapshot_hash)
 );
+
+CREATE TABLE IF NOT EXISTS agboss_builds (
+    application_name text NOT NULL COLLATE "C",
+    build_id text NOT NULL COLLATE "C",
+    snapshot_hash text NOT NULL COLLATE "C",
+    build_sequence integer NOT NULL,
+    snapshot_format_version integer NOT NULL,
+    registered_at timestamp with time zone NOT NULL,
+    workflow_configs jsonb NOT NULL,
+    CONSTRAINT agboss_builds_pkey PRIMARY KEY (application_name, build_id),
+    CONSTRAINT agboss_builds_sequence_key UNIQUE (application_name, build_sequence),
+    CONSTRAINT agboss_builds_sequence_check CHECK ((build_sequence >= 1))
+);
+
+CREATE TABLE IF NOT EXISTS agboss_build_instances (
+    application_name text NOT NULL COLLATE "C",
+    instance_id text NOT NULL COLLATE "C",
+    build_id text NOT NULL COLLATE "C",
+    snapshot_hash text NOT NULL COLLATE "C",
+    beat_at bigint NOT NULL,
+    CONSTRAINT agboss_build_instances_pkey PRIMARY KEY (application_name, instance_id)
+);
+CREATE INDEX IF NOT EXISTS agboss_build_instances_by_beat ON agboss_build_instances (application_name, beat_at);
+
+CREATE TABLE IF NOT EXISTS agboss_execution_builds (
+    tenant_id text NOT NULL COLLATE "C",
+    root_execution_id text NOT NULL COLLATE "C",
+    application_name text NOT NULL COLLATE "C",
+    started_build_id text NOT NULL,
+    started_snapshot_hash text NOT NULL,
+    started_build_sequence integer NOT NULL,
+    latest_build_id text NOT NULL,
+    latest_snapshot_hash text NOT NULL COLLATE "C",
+    latest_build_sequence integer NOT NULL,
+    unattested_reason text,
+    CONSTRAINT agboss_execution_builds_pkey PRIMARY KEY (tenant_id, root_execution_id)
+);
+CREATE INDEX IF NOT EXISTS agboss_execution_builds_latest ON agboss_execution_builds (application_name, latest_snapshot_hash, latest_build_sequence);
 
 CREATE TABLE IF NOT EXISTS agboss_cost_counters (
     budget text NOT NULL,
@@ -446,15 +494,6 @@ CREATE INDEX IF NOT EXISTS agboss_execution_records_by_run ON agboss_execution_r
 CREATE INDEX IF NOT EXISTS agboss_execution_records_by_status ON agboss_execution_records (status, seq);
 CREATE INDEX IF NOT EXISTS agboss_execution_records_by_thread ON agboss_execution_records (tenant_id, thread_id, seq);
 CREATE INDEX IF NOT EXISTS agboss_execution_records_by_version ON agboss_execution_records (workflow, prompt_version, seq);
-
-CREATE TABLE IF NOT EXISTS agboss_execution_scores (
-    record_id text NOT NULL,
-    judge text NOT NULL,
-    score double precision NOT NULL,
-    created_at timestamp with time zone NOT NULL,
-    CONSTRAINT agboss_execution_scores_record_id_fkey FOREIGN KEY (record_id) REFERENCES agboss_execution_records(id)
-);
-CREATE INDEX IF NOT EXISTS agboss_execution_scores_by_record ON agboss_execution_scores (record_id);
 
 CREATE TABLE IF NOT EXISTS agboss_execution_summaries (
     id text NOT NULL,
