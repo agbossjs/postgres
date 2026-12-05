@@ -655,11 +655,12 @@ CREATE TABLE IF NOT EXISTS agboss_checkpoints (
     metadata_type text NOT NULL,
     metadata bytea NOT NULL,
     step double precision NOT NULL,
-    CONSTRAINT agboss_checkpoints_pkey PRIMARY KEY (thread_id, checkpoint_ns, checkpoint_id)
+    CONSTRAINT agboss_checkpoints_pkey PRIMARY KEY (tenant_id, thread_id, checkpoint_ns, checkpoint_id)
 );
-CREATE INDEX IF NOT EXISTS agboss_checkpoints_latest_by_step ON agboss_checkpoints (thread_id, checkpoint_ns, step DESC, checkpoint_id DESC);
+CREATE INDEX IF NOT EXISTS agboss_checkpoints_latest_by_step ON agboss_checkpoints (tenant_id, thread_id, checkpoint_ns, step DESC, checkpoint_id DESC);
 CREATE INDEX IF NOT EXISTS agboss_checkpoints_by_root ON agboss_checkpoints (root_execution_id, tenant_id);
-CREATE INDEX IF NOT EXISTS agboss_checkpoints_by_thread ON agboss_checkpoints (tenant_id, thread_id);
+-- a write that names no tenant finds its thread's tree by the thread id alone
+CREATE INDEX IF NOT EXISTS agboss_checkpoints_by_thread ON agboss_checkpoints (thread_id, tenant_id);
 
 CREATE TABLE IF NOT EXISTS agboss_checkpoint_writes (
     tenant_id text NOT NULL COLLATE "C",
@@ -672,7 +673,6 @@ CREATE TABLE IF NOT EXISTS agboss_checkpoint_writes (
     channel text NOT NULL,
     value_type text NOT NULL,
     value bytea NOT NULL,
-    CONSTRAINT agboss_checkpoint_writes_pkey PRIMARY KEY (thread_id, checkpoint_ns, checkpoint_id, task_id, idx)
+    CONSTRAINT agboss_checkpoint_writes_pkey PRIMARY KEY (tenant_id, thread_id, checkpoint_ns, checkpoint_id, task_id, idx)
 );
 CREATE INDEX IF NOT EXISTS agboss_checkpoint_writes_by_root ON agboss_checkpoint_writes (root_execution_id, tenant_id);
-CREATE INDEX IF NOT EXISTS agboss_checkpoint_writes_by_thread ON agboss_checkpoint_writes (tenant_id, thread_id);

@@ -1,6 +1,7 @@
 import type { RunnableConfig } from "@langchain/core/runnables";
 import { emptyCheckpoint, type PendingWrite } from "@langchain/langgraph-checkpoint";
 import { ExecutionError } from "@agboss/core";
+import { CheckpointTreeError } from "../../src/stores/checkpoints/checkpoint-keys.js";
 import { describe, expect, it } from "vitest";
 import { PostgresCheckpointSaver } from "../../src/index.js";
 import {
@@ -35,8 +36,13 @@ const NOT_ERASED: Respond = (sql) =>
 const ERASED: Respond = (sql) =>
   sql.includes("FROM agboss_tree_fences") ? [{ is_erased: true }] : undefined;
 
+/** A statement that writes one row answers it (the saver reads the count: none means a row of another tree). */
+const WRITES = new Set<string>([PUT_CHECKPOINT, PUT_REGULAR_WRITE, PUT_SPECIAL_WRITE]);
+
 const saverOn = (respond: Respond = NOT_ERASED) => {
-  const { connection, sent } = scriptedConnection(respond);
+  const { connection, sent } = scriptedConnection((sql, values) =>
+    WRITES.has(sql) ? [{}] : respond(sql, values),
+  );
   return { saver: new PostgresCheckpointSaver(connection), sent };
 };
 
@@ -47,7 +53,7 @@ const kinds = (sent: readonly Sent[]): string[] =>
     if (sql === PUT_SPECIAL_WRITE) return "special";
     if (sql.startsWith("INSERT INTO agboss_tree_fences")) return "seed";
     if (sql.includes("FROM agboss_tree_fences")) return "erased?";
-    if (sql.includes("FROM agboss_checkpoints WHERE thread_id = $1 LIMIT 1")) return "stored tree";
+    if (sql.includes("SELECT DISTINCT tenant_id, root_execution_id")) return "stored tree";
     return sql.split(/\s/u)[0] ?? sql;
   });
 
@@ -129,7 +135,7 @@ describe("PostgresCheckpointSaver.put", () => {
 
   it("a config naming neither takes the tenant and the root the thread's rows store, and checks that tree", async () => {
     const { saver, sent } = saverOn((sql) =>
-      sql.includes("FROM agboss_checkpoints WHERE thread_id")
+      sql.includes("SELECT DISTINCT tenant_id, root_execution_id")
         ? [{ tenant_id: "acme", root_execution_id: "tree-1" }]
         : sql.includes("FROM agboss_tree_fences")
           ? [{ is_erased: false }]
@@ -145,10 +151,10 @@ describe("PostgresCheckpointSaver.put", () => {
     ]);
   });
 
-  it("a config naming only the root keeps it and reads the tenant from the thread's rows", async () => {
+  it("a config naming only the root takes the tenant from the thread's rows when the root is the stored one", async () => {
     const { saver, sent } = saverOn((sql) =>
-      sql.includes("FROM agboss_checkpoints WHERE thread_id")
-        ? [{ tenant_id: "acme", root_execution_id: "other" }]
+      sql.includes("SELECT DISTINCT tenant_id, root_execution_id")
+        ? [{ tenant_id: "acme", root_execution_id: "tree-1" }]
         : sql.includes("FROM agboss_tree_fences")
           ? [{ is_erased: false }]
           : undefined,
@@ -337,7 +343,7 @@ describe("PostgresCheckpointSaver.putWrites", () => {
 
   it("a config naming no root: the tree the thread's rows store", async () => {
     const { saver, sent } = saverOn((sql) =>
-      sql.includes("FROM agboss_checkpoints WHERE thread_id")
+      sql.includes("SELECT DISTINCT tenant_id, root_execution_id")
         ? [{ tenant_id: "acme", root_execution_id: "tree-1" }]
         : sql.includes("FROM agboss_tree_fences")
           ? [{ is_erased: false }]
@@ -362,10 +368,20 @@ describe("PostgresCheckpointSaver reads and deletes", () => {
       DELETE_CHECKPOINTS,
       "COMMIT",
     ]);
-    expect(written(sent, DELETE_WRITES)[0]?.values).toEqual(["tree-1"]);
-    expect(DELETE_CHECKPOINTS).toBe(
-      "DELETE FROM agboss_checkpoints WHERE root_execution_id = $1 OR thread_id = $1",
-    );
+    expect(written(sent, DELETE_WRITES)[0]?.values).toEqual(["tree-1", null]);
+    expect(written(sent, DELETE_CHECKPOINTS)[0]?.values).toEqual(["tree-1", null]);
+    for (const sql of [DELETE_WRITES, DELETE_CHECKPOINTS])
+      expect(sql).toMatch(
+        /tenant_id = COALESCE\(\$2::text,[\s\S]*agboss_execution_ids[\s\S]*'default'\)/u,
+      );
+  });
+
+  it("deleteThread of a tenant deletes in that tenant only", async () => {
+    const { saver, sent } = saverOn();
+
+    await saver.deleteThread("tree-1", "acme");
+
+    expect(written(sent, DELETE_CHECKPOINTS)[0]?.values).toEqual(["tree-1", "acme"]);
   });
 
   it("latestByStep walks the step index: one statement for the row, one for its writes, a namespace of its own", async () => {
@@ -376,7 +392,7 @@ describe("PostgresCheckpointSaver reads and deletes", () => {
     ).toBeUndefined();
 
     expect(sent.map(({ sql }) => sql)).toEqual([GET_LATEST_BY_STEP]);
-    expect(sent[0]?.values).toEqual(["t-1", "sub"]);
+    expect(sent[0]?.values).toEqual(["default", "t-1", "sub"]);
     expect(GET_LATEST_BY_STEP).toMatch(/ORDER BY step DESC, checkpoint_id DESC LIMIT 1/u);
   });
 
@@ -403,9 +419,9 @@ describe("PostgresCheckpointSaver reads and deletes", () => {
     await saver.getTuple(config({ checkpoint_id: "c-1" }));
 
     expect(sent[0]?.sql).toMatch(/ORDER BY checkpoint_id DESC LIMIT 1$/u);
-    expect(sent[0]?.values).toEqual(["t-1", ""]);
-    expect(sent[1]?.sql).toMatch(/checkpoint_id = \$3$/u);
-    expect(sent[1]?.values).toEqual(["t-1", "", "c-1"]);
+    expect(sent[0]?.values).toEqual(["default", "t-1", ""]);
+    expect(sent[1]?.sql).toMatch(/checkpoint_id = \$4$/u);
+    expect(sent[1]?.values).toEqual(["default", "t-1", "", "c-1"]);
   });
 
   it("list filters by the thread, the namespace, the id and the ids before one, newest first", async () => {
@@ -419,16 +435,151 @@ describe("PostgresCheckpointSaver reads and deletes", () => {
 
     expect(found).toEqual([]);
     expect(sent[0]?.sql).toMatch(
-      /WHERE thread_id = \$1 AND checkpoint_ns = \$2 AND checkpoint_id < \$3 ORDER BY checkpoint_id DESC$/u,
+      /WHERE tenant_id = \$1 AND thread_id = \$2 AND checkpoint_ns = \$3 AND checkpoint_id < \$4 ORDER BY checkpoint_id DESC$/u,
     );
-    expect(sent[0]?.values).toEqual(["t-1", "", "c-9"]);
+    expect(sent[0]?.values).toEqual(["default", "t-1", "", "c-9"]);
   });
 
-  it("list of a config with no filter has no WHERE", async () => {
+  it("list of a config with no filter is still of one tenant", async () => {
     const { saver, sent } = saverOn();
 
     for await (const tuple of saver.list({})) expect(tuple).toBeUndefined();
 
-    expect(sent[0]?.sql).not.toContain("WHERE");
+    expect(sent[0]?.sql).toMatch(/WHERE tenant_id = \$1 ORDER BY checkpoint_id DESC$/u);
+    expect(sent[0]?.values).toEqual(["default"]);
+  });
+
+  it("every read is of the tenant the config names: the checkpoint, the newest by step, the list, the writes", async () => {
+    const row = {
+      tenant_id: "acme",
+      root_execution_id: "tree-1",
+      thread_id: "t-1",
+      checkpoint_ns: "",
+      checkpoint_id: "c-1",
+      parent_checkpoint_id: "c-0",
+      checkpoint_type: "json",
+      checkpoint: Buffer.from(
+        JSON.stringify({
+          v: 4,
+          id: "c-1",
+          ts: "t",
+          channel_values: {},
+          channel_versions: {},
+          versions_seen: {},
+        }),
+      ),
+      metadata_type: "json",
+      metadata: Buffer.from("{}"),
+    };
+    const { saver, sent } = saverOn((sql) => (sql === GET_LATEST_BY_STEP ? [row] : undefined));
+    const mine = config({ tenant_id: "acme" });
+
+    const tuple = await saver.latestByStep(mine);
+    await saver.getTuple(mine);
+    for await (const unused of saver.list(mine)) expect(unused).toBeUndefined();
+
+    expect(sent.map(({ values }) => values[0])).toEqual(
+      ["acme", "acme", "acme", "acme", "acme"].slice(0, sent.length),
+    );
+    // the tuple's configs carry the tenant and the root of the row, so a write that follows is of that tree
+    expect(tuple?.config.configurable).toMatchObject({
+      tenant_id: "acme",
+      root_execution_id: "tree-1",
+      checkpoint_id: "c-1",
+    });
+    expect(tuple?.parentConfig?.configurable).toMatchObject({
+      tenant_id: "acme",
+      root_execution_id: "tree-1",
+      checkpoint_id: "c-0",
+    });
+  });
+});
+
+describe("PostgresCheckpointSaver never writes into a tree it guessed (agbossjs/agboss#1471)", () => {
+  const stored =
+    (...trees: [string, string][]): Respond =>
+    (sql) =>
+      sql.includes("SELECT DISTINCT tenant_id, root_execution_id")
+        ? trees.map(([tenant_id, root_execution_id]) => ({ tenant_id, root_execution_id }))
+        : sql.includes("FROM agboss_tree_fences")
+          ? [{ is_erased: true }]
+          : undefined;
+
+  it("a write that names no tenant on an erased tree is refused, the fence read for the tree the thread's rows store", async () => {
+    const { saver, sent } = saverOn(stored(["acme", "tree-1"]));
+
+    await expect(saver.put(config({}), checkpoint("c-1"), META, {})).rejects.toBeInstanceOf(
+      ExecutionError.Erased,
+    );
+    await expect(
+      saver.putWrites(config({ checkpoint_id: "c-1" }), writesOf(["a", 1]), "task-1"),
+    ).rejects.toBeInstanceOf(ExecutionError.Erased);
+
+    expect(
+      sent.filter(({ sql }) => sql.includes("FROM agboss_tree_fences")).map(({ values }) => values),
+    ).toEqual([
+      ["acme", "tree-1"],
+      ["acme", "tree-1"],
+    ]);
+    expect(written(sent, PUT_CHECKPOINT)).toEqual([]);
+    expect(written(sent, PUT_REGULAR_WRITE)).toEqual([]);
+  });
+
+  it("a thread stored under more than one tenant is never guessed: a write that names none is refused before the fence", async () => {
+    const { saver, sent } = saverOn(stored(["acme", "tree-1"], ["globex", "tree-2"]));
+
+    await expect(saver.put(config({}), checkpoint("c-1"), META, {})).rejects.toBeInstanceOf(
+      CheckpointTreeError,
+    );
+
+    expect(sent.some(({ sql }) => sql.includes("tree_fences"))).toBe(false);
+  });
+
+  it("a root the config names and the thread's stored tree contradicts is refused", async () => {
+    const { saver } = saverOn(stored(["acme", "tree-1"]));
+
+    await expect(
+      saver.put(config({ root_execution_id: "tree-2" }), checkpoint("c-1"), META, {}),
+    ).rejects.toBeInstanceOf(CheckpointTreeError);
+  });
+
+  it("pending writes with no tenant and root named and none stored are refused: it is not the thread's first write", async () => {
+    const { saver, sent } = saverOn();
+
+    await expect(
+      saver.putWrites(config({ checkpoint_id: "c-1" }), writesOf(["a", 1]), "task-1"),
+    ).rejects.toBeInstanceOf(CheckpointTreeError);
+
+    expect(written(sent, PUT_REGULAR_WRITE)).toEqual([]);
+  });
+
+  it("a checkpoint of another tree stored under the id leaves the put with no row written: refused", async () => {
+    const { connection } = scriptedConnection((sql) =>
+      sql.includes("FROM agboss_tree_fences") ? [{ is_erased: false }] : undefined,
+    );
+    const saver = new PostgresCheckpointSaver(connection);
+
+    await expect(
+      saver.put(
+        config({ tenant_id: "acme", root_execution_id: "tree-1" }),
+        checkpoint("c-1"),
+        META,
+        {},
+      ),
+    ).rejects.toBeInstanceOf(CheckpointTreeError);
+  });
+
+  it("the statements never update the tenant or the tree on conflict, and the tenant is in every conflict target", () => {
+    for (const sql of [PUT_CHECKPOINT, PUT_REGULAR_WRITE, PUT_SPECIAL_WRITE]) {
+      expect(sql).toMatch(/ON CONFLICT \(tenant_id, thread_id, checkpoint_ns, checkpoint_id/u);
+      const update = sql.split("DO UPDATE SET")[1] ?? "";
+      expect(update.split("WHERE")[0]).not.toMatch(/tenant_id|root_execution_id/u);
+    }
+    expect(PUT_CHECKPOINT).toMatch(
+      /WHERE agboss_checkpoints\.root_execution_id = EXCLUDED\.root_execution_id/u,
+    );
+    expect(PUT_SPECIAL_WRITE).toMatch(
+      /WHERE agboss_checkpoint_writes\.root_execution_id = EXCLUDED\.root_execution_id/u,
+    );
   });
 });

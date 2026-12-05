@@ -83,6 +83,7 @@ import { HoldShift } from '@agboss/core/stores';
 import { IdempotencyRunOutcome } from '@agboss/core';
 import { IdGenerator } from '@agboss/core';
 import type { InterruptMode } from '@agboss/core';
+import { LatestByStepCheckpointSaver } from '@agboss/core/stores';
 import { LedgerEntry } from '@agboss/core';
 import { Logger } from '@agboss/core';
 import { MeshRequestKey } from '@agboss/core';
@@ -269,10 +270,10 @@ export class PostgresA2ATaskRepository extends A2ATaskRepository {
 }
 
 // @public
-export class PostgresCheckpointSaver extends BaseCheckpointSaver {
+export class PostgresCheckpointSaver extends BaseCheckpointSaver implements LatestByStepCheckpointSaver {
     constructor(connection: PostgresConnection);
     static readonly dataMap: DataMap;
-    deleteThread(rootExecutionId: string): Promise<void>;
+    deleteThread(rootExecutionId: string, tenantId?: string): Promise<void>;
     readonly eraseData: (target: ErasureTarget) => Promise<StoreErasure>;
     // (undocumented)
     getTuple(config: RunnableConfig): Promise<CheckpointTuple | undefined>;

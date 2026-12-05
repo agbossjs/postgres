@@ -4,6 +4,7 @@ import type {
   CheckpointMetadata,
   CheckpointTuple,
 } from "@langchain/langgraph-checkpoint";
+import { DEFAULT_TENANT_ID } from "@agboss/core/stores";
 import { z } from "zod";
 import { rowsOf, type Queryable } from "../../connection/query.js";
 import { configOf, type ListFilter } from "./checkpoint-keys.js";
@@ -15,15 +16,18 @@ import { configOf, type ListFilter } from "./checkpoint-keys.js";
  * their own, so each clause a guarantee rests on is a mutant a test has to kill.
  */
 
-/** What a checkpoint is read with (not the tree it belongs to, nor `step`, which only orders). */
-const CHECKPOINT_COLUMNS = `thread_id, checkpoint_ns, checkpoint_id, parent_checkpoint_id,
-  checkpoint_type, checkpoint, metadata_type, metadata`;
+/** What a checkpoint is read with: its place and the tree it belongs to (not `step`, which only orders). */
+const CHECKPOINT_COLUMNS = `tenant_id, root_execution_id, thread_id, checkpoint_ns, checkpoint_id,
+  parent_checkpoint_id, checkpoint_type, checkpoint, metadata_type, metadata`;
 
-/** The checkpoint of a key, or the newest id of the thread and namespace. */
+/**
+ * Every read is of one tenant's rows (the config's, else the default one): two tenants may use one thread id and never
+ * see each other's checkpoints (agbossjs/agboss#1471).
+ */
 export const GET_BY_ID = `SELECT ${CHECKPOINT_COLUMNS} FROM agboss_checkpoints
-  WHERE thread_id = $1 AND checkpoint_ns = $2 AND checkpoint_id = $3`;
+  WHERE tenant_id = $1 AND thread_id = $2 AND checkpoint_ns = $3 AND checkpoint_id = $4`;
 export const GET_LATEST = `SELECT ${CHECKPOINT_COLUMNS} FROM agboss_checkpoints
-  WHERE thread_id = $1 AND checkpoint_ns = $2 ORDER BY checkpoint_id DESC LIMIT 1`;
+  WHERE tenant_id = $1 AND thread_id = $2 AND checkpoint_ns = $3 ORDER BY checkpoint_id DESC LIMIT 1`;
 
 /**
  * The checkpoint of a thread and namespace newest by LangGraph's step, then by the greatest id by code point (`COLLATE "C"`
@@ -31,29 +35,31 @@ export const GET_LATEST = `SELECT ${CHECKPOINT_COLUMNS} FROM agboss_checkpoints
  * answer is never stale or half-written.
  */
 export const GET_LATEST_BY_STEP = `SELECT ${CHECKPOINT_COLUMNS} FROM agboss_checkpoints
-  WHERE thread_id = $1 AND checkpoint_ns = $2 ORDER BY step DESC, checkpoint_id DESC LIMIT 1`;
+  WHERE tenant_id = $1 AND thread_id = $2 AND checkpoint_ns = $3
+  ORDER BY step DESC, checkpoint_id DESC LIMIT 1`;
 
 /** A task's pending writes of one checkpoint, in LangGraph's own order (task, then index). */
 const WRITES_OF = `SELECT task_id, channel, value_type, value FROM agboss_checkpoint_writes
-  WHERE thread_id = $1 AND checkpoint_ns = $2 AND checkpoint_id = $3 ORDER BY task_id, idx`;
+  WHERE tenant_id = $1 AND thread_id = $2 AND checkpoint_ns = $3 AND checkpoint_id = $4 ORDER BY task_id, idx`;
 
 /**
- * One checkpoint written or written again under its id: its bytes, parent, tree and step replace the stored ones. The
- * statement runs in the transaction that read the tree's `erased_at`.
+ * One checkpoint written or written again under its id (of one tenant: it is part of the key): its bytes, parent and step
+ * replace the stored ones, its tenant and tree never. A checkpoint of another tree stored under the id leaves the
+ * statement with no row changed, which the saver refuses. It runs in the transaction that read the tree's `erased_at`.
  */
 export const PUT_CHECKPOINT = `INSERT INTO agboss_checkpoints (tenant_id, root_execution_id, thread_id, checkpoint_ns,
     checkpoint_id, parent_checkpoint_id, checkpoint_type, checkpoint, metadata_type, metadata, step)
   VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
-  ON CONFLICT (thread_id, checkpoint_ns, checkpoint_id) DO UPDATE SET
-    tenant_id = EXCLUDED.tenant_id, root_execution_id = EXCLUDED.root_execution_id,
+  ON CONFLICT (tenant_id, thread_id, checkpoint_ns, checkpoint_id) DO UPDATE SET
     parent_checkpoint_id = EXCLUDED.parent_checkpoint_id, checkpoint_type = EXCLUDED.checkpoint_type,
     checkpoint = EXCLUDED.checkpoint, metadata_type = EXCLUDED.metadata_type, metadata = EXCLUDED.metadata,
-    step = EXCLUDED.step`;
+    step = EXCLUDED.step
+  WHERE agboss_checkpoints.root_execution_id = EXCLUDED.root_execution_id`;
 
 const INSERT_WRITE = `INSERT INTO agboss_checkpoint_writes (tenant_id, root_execution_id, thread_id, checkpoint_ns,
     checkpoint_id, task_id, idx, channel, value_type, value)
   VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
-  ON CONFLICT (thread_id, checkpoint_ns, checkpoint_id, task_id, idx)`;
+  ON CONFLICT (tenant_id, thread_id, checkpoint_ns, checkpoint_id, task_id, idx)`;
 
 /**
  * A regular write is kept as first written, and the statement locks no row it leaves alone: a task written again (a
@@ -64,21 +70,29 @@ export const PUT_REGULAR_WRITE = `${INSERT_WRITE} DO NOTHING`;
 
 /**
  * A special write (an error, an interrupt, a resume) replaces its own row — the one the task's earlier write left at the
- * same fixed index. A constant of its own, so the mutation shard drops it.
+ * same fixed index — and never a row of another tree. A constant of its own, so the mutation shard drops it.
  */
 export const PUT_SPECIAL_WRITE = `${INSERT_WRITE} DO UPDATE SET
-    channel = EXCLUDED.channel, value_type = EXCLUDED.value_type, value = EXCLUDED.value`;
+    channel = EXCLUDED.channel, value_type = EXCLUDED.value_type, value = EXCLUDED.value
+  WHERE agboss_checkpoint_writes.root_execution_id = EXCLUDED.root_execution_id`;
 
 /**
- * The tree's checkpoints and writes, deleted by the root alone or by the thread of that id, never by a range or a prefix of
- * thread ids (agbossjs/agboss#1321d): no id can reach another tree's rows.
+ * The tree's checkpoints and writes, deleted by the root alone or by the thread of that id, in one tenant — the one
+ * given, else the one the root was claimed for, else the default one — never by a range or a prefix of thread ids
+ * (agbossjs/agboss#1321d): no id can reach another tree's or another tenant's rows.
  */
-export const DELETE_WRITES = `DELETE FROM agboss_checkpoint_writes WHERE root_execution_id = $1 OR thread_id = $1`;
-export const DELETE_CHECKPOINTS = `DELETE FROM agboss_checkpoints WHERE root_execution_id = $1 OR thread_id = $1`;
+const DELETE_TENANT = `tenant_id = COALESCE($2::text,
+    (SELECT tenant_id FROM agboss_execution_ids WHERE execution_id = $1), '${DEFAULT_TENANT_ID}')`;
+export const DELETE_WRITES = `DELETE FROM agboss_checkpoint_writes
+  WHERE ${DELETE_TENANT} AND (root_execution_id = $1 OR thread_id = $1)`;
+export const DELETE_CHECKPOINTS = `DELETE FROM agboss_checkpoints
+  WHERE ${DELETE_TENANT} AND (root_execution_id = $1 OR thread_id = $1)`;
 
 const Bytes = z.instanceof(Uint8Array);
 
 const CheckpointRow = z.object({
+  tenant_id: z.string(),
+  root_execution_id: z.string(),
   thread_id: z.string(),
   checkpoint_ns: z.string(),
   checkpoint_id: z.string(),
@@ -99,11 +113,11 @@ const WriteRow = z.object({
 
 type PendingWrites = NonNullable<CheckpointTuple["pendingWrites"]>;
 
-/** The `WHERE` of `list(config, { before })` and its parameters. */
-export function listQueryOf(filter: ListFilter): {
-  readonly sql: string;
-  readonly values: string[];
-} {
+/** The statement of `list(config, { before })`: always one tenant's rows (`$1`), then the filters given. */
+export function listQueryOf(
+  tenantId: string,
+  filter: ListFilter,
+): { readonly sql: string; readonly values: string[] } {
   const conditions: readonly (readonly [string, string | undefined])[] = [
     ["thread_id =", filter.threadId],
     ["checkpoint_ns =", filter.namespace],
@@ -111,10 +125,13 @@ export function listQueryOf(filter: ListFilter): {
     ["checkpoint_id <", filter.before],
   ];
   const used = conditions.flatMap(([sql, value]) => (value === undefined ? [] : [{ sql, value }]));
-  const where = used.map((item, index) => `${item.sql} $${String(index + 1)}`).join(" AND ");
+  const where = [
+    "tenant_id = $1",
+    ...used.map((item, index) => `${item.sql} $${String(index + 2)}`),
+  ];
   return {
-    sql: `SELECT ${CHECKPOINT_COLUMNS} FROM agboss_checkpoints ${where === "" ? "" : `WHERE ${where}`} ORDER BY checkpoint_id DESC`,
-    values: used.map((item) => item.value),
+    sql: `SELECT ${CHECKPOINT_COLUMNS} FROM agboss_checkpoints WHERE ${where.join(" AND ")} ORDER BY checkpoint_id DESC`,
+    values: [tenantId, ...used.map((item) => item.value)],
   };
 }
 
@@ -156,6 +173,7 @@ export async function pendingWritesOf(
   row: CheckpointRow,
 ): Promise<PendingWrites> {
   const found = await rowsOf(database, WRITES_OF, [
+    row.tenant_id,
     row.thread_id,
     row.checkpoint_ns,
     row.checkpoint_id,
@@ -175,8 +193,8 @@ export async function tupleOf(
   row: CheckpointRow,
 ): Promise<CheckpointTuple> {
   const here = {
-    tenantId: undefined,
-    rootId: undefined,
+    tenantId: row.tenant_id,
+    rootId: row.root_execution_id,
     threadId: row.thread_id,
     namespace: row.checkpoint_ns,
   };

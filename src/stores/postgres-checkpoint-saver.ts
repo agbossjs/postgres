@@ -1,5 +1,5 @@
 import { Injectable } from "@agboss/core";
-import { stepOf } from "@agboss/core/stores";
+import { stepOf, type LatestByStepCheckpointSaver } from "@agboss/core/stores";
 import type { RunnableConfig } from "@langchain/core/runnables";
 import {
   BaseCheckpointSaver,
@@ -30,10 +30,13 @@ import {
   tupleOf,
 } from "./checkpoints/checkpoint-rows.js";
 import {
+  CheckpointTreeError,
   configOf,
   keyOf,
   listFilterOf,
   matchesMetadata,
+  tenantOf,
+  tenantOfConfig,
   treeOf,
   writeIndexOf,
 } from "./checkpoints/checkpoint-keys.js";
@@ -59,7 +62,10 @@ const withVersions = (checkpoint: Checkpoint, newVersions: ChannelVersions): Che
  * `PostgresConnection` does, when the instance stops.
  */
 @Injectable({ deps: [PostgresConnection], effect: "writes-db" })
-export class PostgresCheckpointSaver extends BaseCheckpointSaver {
+export class PostgresCheckpointSaver
+  extends BaseCheckpointSaver
+  implements LatestByStepCheckpointSaver
+{
   /** What the store keeps of a person (agbossjs/agboss#1470, ADR-0037). */
   static readonly dataMap: DataMap = CHECKPOINT_DATA_MAP;
 
@@ -76,11 +82,12 @@ export class PostgresCheckpointSaver extends BaseCheckpointSaver {
   }
 
   async getTuple(config: RunnableConfig): Promise<CheckpointTuple | undefined> {
-    const { threadId, namespace, checkpointId } = keyOf(config, "getTuple");
+    const key = keyOf(config, "getTuple");
+    const { threadId, namespace, checkpointId } = key;
     const row = await firstRowOf(
       this.connection.pool,
       checkpointId === undefined ? GET_LATEST : GET_BY_ID,
-      [threadId, namespace, ...(checkpointId === undefined ? [] : [checkpointId])],
+      [tenantOf(key), threadId, namespace, ...(checkpointId === undefined ? [] : [checkpointId])],
     );
     return row === undefined ? undefined : this.#tupleOf(row);
   }
@@ -96,7 +103,11 @@ export class PostgresCheckpointSaver extends BaseCheckpointSaver {
     const namespace: unknown = config.configurable?.checkpoint_ns ?? "";
     // a config that names no thread, or a thread or namespace that is no text, reads nothing (agbossjs/postgres#129)
     if (typeof threadId !== "string" || typeof namespace !== "string") return undefined;
-    const row = await firstRowOf(this.connection.pool, GET_LATEST_BY_STEP, [threadId, namespace]);
+    const row = await firstRowOf(this.connection.pool, GET_LATEST_BY_STEP, [
+      tenantOfConfig(config),
+      threadId,
+      namespace,
+    ]);
     return row === undefined ? undefined : this.#tupleOf(row);
   }
 
@@ -104,7 +115,7 @@ export class PostgresCheckpointSaver extends BaseCheckpointSaver {
     config: RunnableConfig,
     options: CheckpointListOptions = {},
   ): AsyncGenerator<CheckpointTuple> {
-    const query = listQueryOf(listFilterOf(config, options));
+    const query = listQueryOf(tenantOfConfig(config), listFilterOf(config, options));
     const rows = await rowsOf(this.connection.pool, query.sql, query.values);
     let left = options.limit ?? Number.POSITIVE_INFINITY;
     for (const row of rows) {
@@ -134,13 +145,19 @@ export class PostgresCheckpointSaver extends BaseCheckpointSaver {
       this.serde.dumpsTyped(metadata),
     ]);
     await inPoolTransaction(this.connection.pool, async (client) => {
-      const tree = await treeOf(client, key);
+      const tree = await treeOf(client, key, { operation: "put", isFirstWrite: true });
       await checkTreeNotErased(client, tree, "putCheckpoint");
-      await changesOf(client, PUT_CHECKPOINT, [
+      const written = await changesOf(client, PUT_CHECKPOINT, [
         ...[tree.tenantId, tree.rootExecutionId, key.threadId, key.namespace, checkpoint.id],
         ...[key.checkpointId ?? null, checkpointType, dumped, metadataType, dumpedMetadata],
         stepOf(metadata),
       ]);
+      // the checkpoint stored under this id belongs to another tree: nothing was replaced
+      if (written !== 1)
+        throw new CheckpointTreeError(
+          "put",
+          "a checkpoint of another tree is stored under this id",
+        );
     });
     return configOf(key, checkpoint.id);
   }
@@ -164,13 +181,20 @@ export class PostgresCheckpointSaver extends BaseCheckpointSaver {
     }
     if (dumped.size === 0) return;
     await inPoolTransaction(this.connection.pool, async (client) => {
-      const tree = await treeOf(client, key);
+      const tree = await treeOf(client, key, { operation: "putWrites", isFirstWrite: false });
       await checkTreeNotErased(client, tree, "putCheckpointWrites");
       for (const [index, write] of [...dumped].sort(([first], [second]) => first - second)) {
-        await changesOf(client, index >= 0 ? PUT_REGULAR_WRITE : PUT_SPECIAL_WRITE, [
+        const isSpecial = index < 0;
+        const written = await changesOf(client, isSpecial ? PUT_SPECIAL_WRITE : PUT_REGULAR_WRITE, [
           ...[tree.tenantId, tree.rootExecutionId, key.threadId, key.namespace, checkpointId],
           ...[taskId, index, write.channel, write.type, write.bytes],
         ]);
+        // a special write that replaced nothing met a row of another tree
+        if (isSpecial && written !== 1)
+          throw new CheckpointTreeError(
+            "putWrites",
+            "a pending write of another tree is stored here",
+          );
       }
     });
   }
@@ -178,12 +202,13 @@ export class PostgresCheckpointSaver extends BaseCheckpointSaver {
   /**
    * Deletes a tree's checkpoints (agbossjs/agboss#1321d): the thread `rootExecutionId` and every thread whose stored root
    * is it — never a range or a prefix of thread ids, so no id can reach another tree's rows (`<id>x`, `<id>0/child/…`
-   * stay). The pending writes, then the checkpoints, in one transaction.
+   * stay), of one tenant: `tenantId`, else the tenant the root was claimed for, else the default one. The pending
+   * writes, then the checkpoints, in one transaction.
    */
-  async deleteThread(rootExecutionId: string): Promise<void> {
+  async deleteThread(rootExecutionId: string, tenantId?: string): Promise<void> {
     await inPoolTransaction(this.connection.pool, async (client) => {
-      await changesOf(client, DELETE_WRITES, [rootExecutionId]);
-      await changesOf(client, DELETE_CHECKPOINTS, [rootExecutionId]);
+      await changesOf(client, DELETE_WRITES, [rootExecutionId, tenantId ?? null]);
+      await changesOf(client, DELETE_CHECKPOINTS, [rootExecutionId, tenantId ?? null]);
     });
   }
 

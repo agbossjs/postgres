@@ -4,21 +4,17 @@ import {
   type CheckpointListOptions,
   type CheckpointTuple,
 } from "@langchain/langgraph-checkpoint";
+import { DEFAULT_TENANT_ID, rootExecutionIdOf } from "@agboss/core/stores";
 import { z } from "zod";
-import { firstRowOf, type Queryable } from "../../connection/query.js";
+import { rowsOf, type Queryable } from "../../connection/query.js";
 
 /**
  * Where a checkpoint is (agbossjs/agboss#1471, decision 61): the keys a saver call reads from its config, the tree it
- * belongs to and the config a stored checkpoint is named by. The rules are the core SQLite saver's: a missing
- * `tenant_id` is the default tenant, an empty or non-text one fails the call, a missing `root_execution_id` is the one the
- * thread's rows already store, else the thread id's first segment.
+ * belongs to and the config a stored checkpoint is named by. The rules are the core SQLite saver's, made stricter where
+ * a wrong tree would be checked against the erasure fence (agbossjs/agboss#1471): an empty or non-text `tenant_id` fails the
+ * call; a read names the config's tenant, else the default one; a write takes its tree from the config, else from the
+ * rows its thread already stores, and a thread whose rows sit under more than one tenant is never guessed.
  */
-
-/** The tenant of a run that names none (the core's `DEFAULT_TENANT_ID`, which the store entry does not export). */
-export const DEFAULT_TENANT = "default";
-
-/** A child thread is `<parentThreadId>/child/<executionId>` at any depth (ADR-0022, the core's `CHILD_THREAD_SEPARATOR`). */
-const CHILD_THREAD = "/child/";
 
 const Configurable = z.object({
   tenant_id: z.string().min(1).optional(),
@@ -61,36 +57,78 @@ export interface CheckpointTree {
   readonly rootExecutionId: string;
 }
 
-/** The root of a thread nothing names or stores a root for: its id's first segment (a thread that is a child's names its parent's). */
-const derivedRootOf = (threadId: string): string => {
-  const [first = ""] = threadId.split(CHILD_THREAD, 1);
-  return first === "" ? threadId : first;
-};
+/** The tenant a config names for a read that needs no thread (`list`, `latestByStep`): its own, else the default one; an empty or non-text one fails. */
+export const tenantOfConfig = (config: RunnableConfig): string =>
+  Configurable.parse(config.configurable ?? {}).tenant_id ?? DEFAULT_TENANT_ID;
 
-/**
- * The tree of a call: what the config names, else what the thread's rows already store (the config `put` answers carries
- * both, but one from `getTuple` carries neither, and a thread's tree never changes), else the default tenant and the
- * thread id's first segment. Read in the write's own transaction, before the erased check, so a write that names
- * neither is checked against the tree its thread belongs to.
- */
-export async function treeOf(database: Queryable, key: CheckpointKey): Promise<CheckpointTree> {
-  if (key.tenantId !== undefined && key.rootId !== undefined)
-    return { tenantId: key.tenantId, rootExecutionId: key.rootId };
-  const stored = StoredTree.safeParse(
-    await firstRowOf(
-      database,
-      "SELECT tenant_id, root_execution_id FROM agboss_checkpoints WHERE thread_id = $1 LIMIT 1",
-      [key.threadId],
-    ),
-  );
-  return {
-    tenantId: key.tenantId ?? (stored.success ? stored.data.tenant_id : DEFAULT_TENANT),
-    rootExecutionId:
-      key.rootId ?? (stored.success ? stored.data.root_execution_id : derivedRootOf(key.threadId)),
-  };
+/** What refuses a write whose tree is not known for certain: no text of a config in it. */
+export class CheckpointTreeError extends Error {
+  constructor(operation: string, problem: string) {
+    super(`PostgresCheckpointSaver.${operation}: ${problem}`);
+  }
 }
 
 const StoredTree = z.object({ tenant_id: z.string(), root_execution_id: z.string() });
+
+/** The tenant a read looks in: the config's, else the default one. */
+export const tenantOf = (key: Pick<CheckpointKey, "tenantId">): string =>
+  key.tenantId ?? DEFAULT_TENANT_ID;
+
+/**
+ * The tree of a write: what the config names; else what the thread's rows already store (the config `put` answers
+ * carries both when the caller's did, and one from `getTuple` carries both); else — the thread's first `put` only — the
+ * default tenant and the root the core derives from the thread id (the core's contract writes with no root). A thread
+ * whose rows sit under several tenants, a stored tree the config contradicts and a write of pending writes with no tree
+ * to take are refused: the erasure fence is then never read for a guessed tree. Read in the write's transaction, before
+ * the fence.
+ */
+export async function treeOf(
+  database: Queryable,
+  key: CheckpointKey,
+  write: { readonly operation: string; readonly isFirstWrite: boolean },
+): Promise<CheckpointTree> {
+  if (key.tenantId !== undefined && key.rootId !== undefined)
+    return { tenantId: key.tenantId, rootExecutionId: key.rootId };
+  const stored = await storedTreesOf(database, key);
+  if (stored.length > 1)
+    throw new CheckpointTreeError(
+      write.operation,
+      "the thread has checkpoints under more than one tenant: name the tenant",
+    );
+  const [found] = stored;
+  if (found === undefined) {
+    if (!write.isFirstWrite)
+      throw new CheckpointTreeError(
+        write.operation,
+        "the config names no tenant and root and the thread has none stored",
+      );
+    return {
+      tenantId: tenantOf(key),
+      rootExecutionId: key.rootId ?? rootExecutionIdOf({ thread_id: key.threadId }) ?? key.threadId,
+    };
+  }
+  if (key.rootId !== undefined && key.rootId !== found.root_execution_id)
+    throw new CheckpointTreeError(
+      write.operation,
+      "the thread belongs to another tree than the config's root",
+    );
+  return { tenantId: found.tenant_id, rootExecutionId: found.root_execution_id };
+}
+
+/** The distinct trees the thread's rows carry (two at most: one is the answer, two are ambiguous), in the tenant a config names. */
+async function storedTreesOf(
+  database: Queryable,
+  key: CheckpointKey,
+): Promise<readonly z.infer<typeof StoredTree>[]> {
+  const rows = await rowsOf(
+    database,
+    key.tenantId === undefined
+      ? "SELECT DISTINCT tenant_id, root_execution_id FROM agboss_checkpoints WHERE thread_id = $1 LIMIT 2"
+      : "SELECT DISTINCT tenant_id, root_execution_id FROM agboss_checkpoints WHERE tenant_id = $2 AND thread_id = $1 LIMIT 2",
+    key.tenantId === undefined ? [key.threadId] : [key.threadId, key.tenantId],
+  );
+  return rows.map((row) => StoredTree.parse(row));
+}
 
 /** The config that names one stored checkpoint; a tenant or root the caller named stays in it, for the call that follows. */
 export const configOf = (

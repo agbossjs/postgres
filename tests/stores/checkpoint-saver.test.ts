@@ -1,3 +1,4 @@
+import { ExecutionError } from "@agboss/core";
 import { emptyCheckpoint } from "@langchain/langgraph-checkpoint";
 import { describe, expect, it } from "vitest";
 import { PostgresCheckpointSaver } from "../../src/index.js";
@@ -121,5 +122,99 @@ describe("PostgresCheckpointSaver", () => {
 
     expect(connection.pool.ended).toBe(false);
     expect(await saver.getTuple(thread("no-such-thread"))).toBeUndefined();
+  });
+
+  it("two tenants with one thread id never see or overwrite each other", async () => {
+    const saver = new PostgresCheckpointSaver(connectionTo(database.url()));
+    const as = (tenant: string, root: string, value: string) =>
+      saver.put(
+        thread("shared", { tenant_id: tenant, root_execution_id: root }),
+        {
+          ...emptyCheckpoint(),
+          id: "c-1",
+          channel_values: { a: value },
+          channel_versions: { a: 1 },
+        },
+        META(1),
+        { a: 1 },
+      );
+
+    await as("acme", "tree-acme", "acme's");
+    await as("globex", "tree-globex", "globex's");
+    await saver.putWrites(
+      thread("shared", { tenant_id: "acme", checkpoint_id: "c-1" }),
+      [["a", "acme write"]],
+      "task-1",
+    );
+
+    const mine = await saver.getTuple(thread("shared", { tenant_id: "acme" }));
+    const theirs = await saver.getTuple(thread("shared", { tenant_id: "globex" }));
+    expect(mine?.checkpoint.channel_values).toEqual({ a: "acme's" });
+    expect(mine?.pendingWrites).toEqual([["task-1", "a", "acme write"]]);
+    expect(theirs?.checkpoint.channel_values).toEqual({ a: "globex's" });
+    expect(theirs?.pendingWrites).toEqual([]);
+    // no tenant: the default one, which has nothing
+    expect(await saver.getTuple(thread("shared"))).toBeUndefined();
+    // a write that names no tenant on a thread two tenants hold is never guessed
+    await expect(
+      saver.putWrites(thread("shared", { checkpoint_id: "c-1" }), [["a", 1]], "task-2"),
+    ).rejects.toThrow(/more than one tenant/u);
+    // the tuple's config carries the tenant and the root: the write that follows is of that tree
+    await saver.putWrites(mine?.config ?? thread("none"), [["b", "again"]], "task-3");
+    const { rows } = await onSchema(
+      database.url(),
+      "SELECT tenant_id, root_execution_id, task_id FROM agboss_checkpoint_writes ORDER BY task_id",
+    );
+    expect(rows).toEqual([
+      { tenant_id: "acme", root_execution_id: "tree-acme", task_id: "task-1" },
+      { tenant_id: "acme", root_execution_id: "tree-acme", task_id: "task-3" },
+    ]);
+  });
+
+  it("a put whose tree differs from the stored checkpoint's is refused, nothing replaced", async () => {
+    const saver = new PostgresCheckpointSaver(connectionTo(database.url()));
+    const put = (root: string) =>
+      saver.put(
+        thread("owned", { tenant_id: "acme", root_execution_id: root }),
+        {
+          ...emptyCheckpoint(),
+          id: "c-1",
+          channel_values: { a: root },
+          channel_versions: { a: 1 },
+        },
+        META(1),
+        { a: 1 },
+      );
+    await put("tree-1");
+
+    await expect(put("tree-2")).rejects.toThrow(/another tree/u);
+
+    expect(
+      (await saver.getTuple(thread("owned", { tenant_id: "acme" })))?.checkpoint.channel_values,
+    ).toEqual({
+      a: "tree-1",
+    });
+  });
+
+  it("a write with no tenant named, on a thread of an erased tree, is refused on that tree's fence", async () => {
+    const saver = new PostgresCheckpointSaver(connectionTo(database.url()));
+    const config = await saver.put(
+      thread("gone", { tenant_id: "acme", root_execution_id: "tree-gone" }),
+      { ...emptyCheckpoint(), id: "c-1" },
+      META(1),
+      {},
+    );
+    await onSchema(
+      database.url(),
+      "UPDATE agboss_tree_fences SET erased_at = now() WHERE tenant_id = 'acme' AND root_execution_id = 'tree-gone'",
+    );
+    const unnamed = thread("gone", { checkpoint_id: config.configurable?.checkpoint_id });
+
+    await expect(
+      saver.put(unnamed, { ...emptyCheckpoint(), id: "c-2" }, META(2), {}),
+    ).rejects.toBeInstanceOf(ExecutionError.Erased);
+    await expect(saver.putWrites(unnamed, [["a", 1]], "task-1")).rejects.toBeInstanceOf(
+      ExecutionError.Erased,
+    );
   });
 });
