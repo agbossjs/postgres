@@ -1,6 +1,7 @@
 import { RecordingLogger } from "../support/recording-logger.js";
 import { RandomIdGenerator } from "@agboss/core";
 import {
+  dataMapContract,
   storeConformance,
   type FencedEffectTarget,
   StoreCapability,
@@ -24,9 +25,11 @@ import {
   PostgresOutboundCallRepository,
   PostgresPausedExecutionRepository,
   PostgresRateLimitRepository,
+  POSTGRES_STORES,
 } from "../../src/index.js";
 import { onSchema, testDatabase, truncateAll } from "../support/database.js";
 import { storesOfShard } from "./mutation-contracts.js";
+import { dataTablesOf, postgresErasureTarget } from "./postgres-erasure-world.js";
 import { postgresStore } from "./postgres-store.js";
 
 /**
@@ -84,6 +87,9 @@ storeConformance({
   reset: async () => {
     await truncateAll(database.url());
   },
+  // agbossjs/agboss#1472: a canary in every field of every row, one scope erased (an actor anonymised), the raw tables read;
+  // the crash and recovery cases of an erasure are in it. A mutation shard runs the contracts of its own stores only.
+  ...(process.env.MUTATION_SHARD === undefined ? { erasure: postgresErasureTarget(database) } : {}),
   stores: storesOfShard({
     // agbossjs/agboss#860: the direct replies, their ids claimed among the A2A task store's messages
     // on the same pool
@@ -165,4 +171,25 @@ storeConformance({
         new PostgresRateLimitRepository(connection, seam.clock, seam.application),
     ),
   }),
+});
+
+/**
+ * agbossjs/agboss#1470: every table of the schema is declared by a store's data map and every declared column is the
+ * table's, 1 to 1 (the migrations' history and this file's own business rows are not the package's data).
+ */
+dataMapContract({
+  name: "PostgreSQL",
+  stores: POSTGRES_STORES,
+  schema: async () => {
+    const tables = await dataTablesOf(database.url());
+    const { rows } = await onSchema(
+      database.url(),
+      `SELECT table_name, column_name FROM information_schema.columns
+       WHERE table_schema = current_schema() ORDER BY table_name, ordinal_position`,
+    );
+    const columns = new Map<string, string[]>(tables.map((table) => [table, []]));
+    for (const row of rows as { table_name: string; column_name: string }[])
+      columns.get(row.table_name)?.push(row.column_name);
+    return columns;
+  },
 });
