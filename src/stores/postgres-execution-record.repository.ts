@@ -14,7 +14,6 @@ import {
   type ThreadStatusTransition,
   type Turn,
   type TurnOutcome,
-  type VersionScore,
   ExecutionError,
 } from "@agboss/core";
 import {
@@ -34,10 +33,6 @@ import * as reads from "./records/record-reads.js";
 import * as writes from "./records/record-writes.js";
 import { deleteIdleThreads } from "./records/record-idle.js";
 import { forgottenStatus, historyOf } from "./status-log.js";
-
-/** The refusal of a removed turn-scoring method. */
-const scoringRemoved = (): Error =>
-  new Error("turn scoring is removed in 0.1.2: this store has no scores table");
 
 /** How many minted ids a new thread tries before it gives up (agbossjs/agboss#550). */
 const MINTED_THREAD_TRIES = 100;
@@ -145,29 +140,9 @@ export class PostgresExecutionRecordRepository extends ExecutionRecordRepository
   findByStatus(query: ExecutionRecordStatusQuery): Promise<Page<Turn>> {
     return reads.statusPageOf(this.connection.pool, query);
   }
-  byVersion(workflow: string, promptVersion: string, limit: number): Promise<Turn[]> {
-    return reads.recordsByVersion(this.connection.pool, workflow, promptVersion, limit);
-  }
-  // TODO(core-863): the turn-scoring methods leave the core's contract (agbossjs/agboss#863, spec answer 3);
-  // the clean 0.1.2 schema has no agboss_execution_scores, so until the core removes them these refuse.
-  unscored(): Promise<Turn[]> {
-    return Promise.reject(scoringRemoved());
-  }
-  saveScore(): Promise<void> {
-    return Promise.reject(scoringRemoved());
-  }
-  meanScore(): Promise<number | null> {
-    return Promise.reject(scoringRemoved());
-  }
-  summary(): Promise<VersionScore[]> {
-    return Promise.reject(scoringRemoved());
-  }
   /** The snapshot and build store (agbossjs/agboss#1465): ranks, liveness, each execution's build. */
   get builds(): BuildStore {
     return this.#builds;
-  }
-  recentOriginals(workflow: string, limit: number): Promise<Turn[]> {
-    return reads.recentOriginalRecords(this.connection.pool, workflow, limit);
   }
   uncovered(tenantId: string, threadId: string, memory: string): Promise<Turn[]> {
     return memories.uncoveredRecords(this.connection.pool, tenantId, threadId, memory);

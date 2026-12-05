@@ -3,12 +3,12 @@ import type pg from "pg";
 import { z } from "zod";
 import { firstRowOf } from "../../connection/query.js";
 import { inPoolTransaction } from "../../connection/transaction.js";
-import { seedTreeRow } from "../cancel-fence.js";
+import { seedFence, SHARE_LOCK } from "../tree-fence.js";
 import { completedIn, type CompleteWrite } from "./record-complete.js";
 
 /**
  * A finish conditional on its tree's marks (agbossjs/agboss#1341b): in the write's own transaction
- * the tree's lease row is seeded when there is none and read `FOR SHARE`, so a stop or cancel mark
+ * the tree's fence row is seeded when there is none and read `FOR SHARE`, so a stop or cancel mark
  * (written `FOR UPDATE` on that row, in a transaction of its own) either committed before the read —
  * the finish is refused, nothing written — or waits for the finish. A finish never lands over a mark.
  */
@@ -32,11 +32,11 @@ export function completeUnlessInterrupted(
     const tree = read === undefined ? undefined : TreeRow.parse(read);
     if (tree?.run_id != null) {
       const root = { tenantId: tree.tenant_id, rootExecutionId: tree.run_id };
-      await seedTreeRow(client, root, write.now);
+      await seedFence(client, root);
       const marks = await firstRowOf(
         client,
         `SELECT cancel_requested_at IS NOT NULL OR stop_mode IS NOT NULL AS is_interrupted
-         FROM agboss_execution_leases WHERE tenant_id = $1 AND root_execution_id = $2 FOR SHARE`,
+         FROM agboss_tree_fences WHERE tenant_id = $1 AND root_execution_id = $2 ${SHARE_LOCK}`,
         [root.tenantId, root.rootExecutionId],
       );
       if (marks !== undefined && MarkRow.parse(marks).is_interrupted) return false;

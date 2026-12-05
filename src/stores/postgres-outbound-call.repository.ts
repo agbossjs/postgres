@@ -237,7 +237,7 @@ export class PostgresOutboundCallRepository extends OutboundCallRepository {
     assertKeyAtEntry(key);
     return inPoolTransaction(this.connection.pool, async (client) => {
       const now = await checkFence(client, key, storeNowOf(this.clock));
-      if (isSend) await checkCancel(client, key, storeNowOf(this.clock));
+      if (isSend) await checkCancel(client, key);
       return work(client, now);
     });
   }

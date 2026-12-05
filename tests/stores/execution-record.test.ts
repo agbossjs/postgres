@@ -250,31 +250,6 @@ describe("PostgresExecutionRecordRepository", () => {
     expect(paged.nextCursor).toBe(ids[2]);
   });
 
-  it("byVersion: originals of a prompt version, a running one and a replay left out", async () => {
-    const records = recordsOn(database.url());
-    const { ids } = await threadWith(records, [Answered, Running, Failed], {
-      workflow: "version-workflow",
-    });
-    await threadWith(records, [Answered], { workflow: "version-workflow", replayOf: ids[0] });
-    await threadWith(records, [Answered], { workflow: "version-workflow", promptVersion: "p2" });
-
-    const originals = await records.byVersion("version-workflow", "p1", 10);
-
-    expect(originals.map((record) => record.id)).toEqual([ids[0], ids[2]]);
-    expect(await records.byVersion("version-workflow", "p1", 1)).toHaveLength(1);
-  });
-
-  it("recentOriginals: the newest original answered records, oldest first", async () => {
-    const records = recordsOn(database.url());
-    const { ids } = await threadWith(records, [Answered, Failed, Answered, Answered], {
-      workflow: "recent-workflow",
-    });
-
-    const recent = await records.recentOriginals("recent-workflow", 2);
-
-    expect(recent.map((record) => record.id)).toEqual([ids[2], ids[3]]);
-  });
-
   it("memory: turns after the compaction's last summary, turns before one, a turn's number", async () => {
     const records = recordsOn(database.url());
     const { threadId, ids } = await threadWith(records, [Answered, Answered, Answered, Answered]);

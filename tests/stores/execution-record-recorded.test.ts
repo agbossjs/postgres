@@ -18,7 +18,7 @@ const READ = "SELECT tenant_id, run_id FROM agboss_execution_records WHERE id = 
 const inTransaction = (sent: readonly Sent[]): readonly Sent[] =>
   sent.filter(({ sql }) => !/^(BEGIN|COMMIT|ROLLBACK)$/u.test(sql));
 const leaseStatements = (sent: readonly Sent[]): readonly Sent[] =>
-  sent.filter(({ sql }) => sql.includes("agboss_execution_leases"));
+  sent.filter(({ sql }) => sql.includes("agboss_tree_fences"));
 const completions = (sent: readonly Sent[]): readonly Sent[] =>
   sent.filter(({ sql }) => sql.startsWith("UPDATE agboss_execution_records SET reply_with"));
 
@@ -54,10 +54,10 @@ describe("completeUnlessInterrupted", () => {
     const written = await completeUnlessInterrupted(pool, "turn-1", OUTCOME, { now: NOW });
 
     const [seed, marks] = leaseStatements(sent);
-    expect(seed?.sql).toContain("INSERT INTO agboss_execution_leases");
-    expect(seed?.values).toEqual(["acme", "run-7", NOW]);
+    expect(seed?.sql).toContain("INSERT INTO agboss_tree_fences");
+    expect(seed?.values).toEqual(["acme", "run-7"]);
     expect(squeezed(marks?.sql ?? "")).toBe(
-      "SELECT cancel_requested_at IS NOT NULL OR stop_mode IS NOT NULL AS is_interrupted FROM agboss_execution_leases WHERE tenant_id = $1 AND root_execution_id = $2 FOR SHARE",
+      "SELECT cancel_requested_at IS NOT NULL OR stop_mode IS NOT NULL AS is_interrupted FROM agboss_tree_fences WHERE tenant_id = $1 AND root_execution_id = $2 FOR SHARE",
     );
     expect(marks?.values).toEqual(["acme", "run-7"]);
     expect(completions(sent)).toHaveLength(1);

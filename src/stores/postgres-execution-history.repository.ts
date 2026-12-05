@@ -1,6 +1,5 @@
 import {
   ExecutionHistoryRepository,
-  ExecutionHistoryStatus,
   Injectable,
   type ExecutionAnomalyMark,
   type ExecutionFeedbackEntry,
@@ -8,6 +7,7 @@ import {
 } from "@agboss/core";
 import {
   compactedRecordOf,
+  endedStatuses,
   historyCursorOf,
   startedMillisecondsOf,
   type ExecutionHistorySearch,
@@ -38,17 +38,6 @@ const SELECT = "SELECT record FROM agboss_execution_history";
 
 /** Oldest start first; one start: by tenant, then execution id, byte-wise (the columns are `COLLATE "C"`). */
 const ORDER = "ORDER BY started_ms, tenant_id, execution_id";
-
-/**
- * The statuses of an execution that ended: only these are compacted.
- * TODO(core export): the core's `endedStatuses` (execution-history-compaction.ts) is not on `@agboss/core/stores`.
- */
-const ENDED_STATUSES: readonly ExecutionHistoryStatus[] = [
-  ExecutionHistoryStatus.Finished,
-  ExecutionHistoryStatus.Failed,
-  ExecutionHistoryStatus.Stopped,
-  ExecutionHistoryStatus.Cancelled,
-];
 
 /** How many rows one compaction transaction rewrites: bounded locks and transaction size. */
 const COMPACTION_BATCH = 200;
@@ -173,7 +162,7 @@ export class PostgresExecutionHistoryRepository extends ExecutionHistoryReposito
     return inLongTransaction(this.connection.pool, async (client) => {
       const rows = await rowsOf(client, COMPACTABLE, [
         cutoff,
-        [...ENDED_STATUSES],
+        [...endedStatuses()],
         COMPACTION_BATCH,
       ]);
       for (const row of rows) {

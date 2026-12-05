@@ -189,7 +189,7 @@ export class PostgresFencedEffectRepository extends FencedEffectRepository {
     const stored = await storedRowOf(client, key);
     if (stored !== undefined) return replayOf(key, stored);
     // agbossjs/agboss#909: no stored result — a new effect after a durable cancel is refused
-    await checkCancel(client, key, storeNowOf(this.clock));
+    await checkCancel(client, key);
     const text = this.storedResultOf(key, await work());
     // the lease's time runs on while the work does: checked again before the row is written
     await checkFence(client, key, storeNowOf(this.clock));

@@ -17,7 +17,7 @@ import { blockedBy, heldWrite } from "../support/held-write.js";
 import { connectionTo } from "../support/stores.js";
 
 /**
- * agbossjs/agboss#909, #1117 on PostgreSQL: the cancel's fence is the lock of the root's lease row
+ * agbossjs/agboss#909, #1117 on PostgreSQL: the cancel's fence is the lock of the tree's fence row
  * (a root's key holds it FOR UPDATE through its fence, a child's FOR SHARE through its cancel check,
  * #1302). A cancel waits for the tree's open fencing transaction — the write lands first —, and a
  * fencing transaction that starts while a cancel holds the row waits for it and reads the
@@ -57,13 +57,13 @@ const settledWithin = (promise: Promise<unknown>, ms: number): Promise<boolean> 
     }),
   ]);
 
-/** Whether the root's lease row carries a committed cancel mark (read on a connection of its own). */
+/** Whether the tree's fence row carries a committed cancel mark (read on a connection of its own). */
 async function isMarked(root: string): Promise<boolean> {
   const client = new pg.Client({ connectionString: database.url() });
   await client.connect();
   try {
     const { rowCount } = await client.query(
-      "SELECT 1 FROM agboss_execution_leases WHERE tenant_id = 'default' AND root_execution_id = $1 AND cancel_requested_at IS NOT NULL",
+      "SELECT 1 FROM agboss_tree_fences WHERE tenant_id = 'default' AND root_execution_id = $1 AND cancel_requested_at IS NOT NULL",
       [root],
     );
     return (rowCount ?? 0) > 0;
@@ -72,7 +72,7 @@ async function isMarked(root: string): Promise<boolean> {
   }
 }
 
-describe("agbossjs/agboss#909, #1117: the cancel's fence is the root lease row's lock", () => {
+describe("agbossjs/agboss#909, #1117: the cancel's fence is the tree's fence row's lock", () => {
   it("a cancel waits for the tree's open fencing transaction: the write lands first, the next is refused", async () => {
     const root = "root-cancel-1";
     const { effects, leases } = storesOn(connectionTo(database.url()));
@@ -108,17 +108,21 @@ describe("agbossjs/agboss#909, #1117: the cancel's fence is the root lease row's
     expect(later).toBeInstanceOf(ExecutionError.CancelFenced);
   });
 
-  it("a fencing transaction that starts while a cancel holds the root's row waits for it and reads the committed mark", async () => {
+  it("a fencing transaction that starts while a cancel holds the tree's fence row waits for it and reads the committed mark", async () => {
     const root = "root-cancel-2";
     const { effects, leases } = storesOn(connectionTo(database.url()));
     const lease = await leases.acquire("default", root, hours(1));
-    // a cancel in progress: the root's lease row locked, the mark not yet written
+    // a cancel in progress: the tree's fence row locked, the mark not yet written
     const client = new pg.Client({ connectionString: database.url() });
     await client.connect();
     try {
       await client.query("BEGIN");
       await client.query(
-        "SELECT 1 FROM agboss_execution_leases WHERE tenant_id = 'default' AND root_execution_id = $1 FOR UPDATE",
+        "INSERT INTO agboss_tree_fences (tenant_id, root_execution_id) VALUES ('default', $1) ON CONFLICT DO NOTHING",
+        [root],
+      );
+      await client.query(
+        "SELECT 1 FROM agboss_tree_fences WHERE tenant_id = 'default' AND root_execution_id = $1 FOR UPDATE",
         [root],
       );
       const write = effects
@@ -128,7 +132,7 @@ describe("agbossjs/agboss#909, #1117: the cancel's fence is the root lease row's
       // the write cannot pass its lease check: it waits for the row's lock
       expect(await settledWithin(write, 400)).toBe(false);
       await client.query(
-        "UPDATE agboss_execution_leases SET cancel_requested_at = now() WHERE tenant_id = 'default' AND root_execution_id = $1",
+        "UPDATE agboss_tree_fences SET cancel_requested_at = now() WHERE tenant_id = 'default' AND root_execution_id = $1",
         [root],
       );
       await client.query("COMMIT");
@@ -248,13 +252,13 @@ describe("agbossjs/agboss#909, #1117: the cancel's fence is the root lease row's
 });
 
 describe("agbossjs/agboss#1117: the cancel's mark is permanent", () => {
-  /** The roots of those named whose lease row carries a mark. */
+  /** The roots of those named whose fence row carries a mark. */
   async function marksOf(roots: readonly string[]): Promise<readonly string[]> {
     const client = new pg.Client({ connectionString: database.url() });
     await client.connect();
     try {
       const { rows } = await client.query(
-        "SELECT root_execution_id FROM agboss_execution_leases WHERE cancel_requested_at IS NOT NULL AND root_execution_id = ANY($1) ORDER BY 1",
+        "SELECT root_execution_id FROM agboss_tree_fences WHERE cancel_requested_at IS NOT NULL AND root_execution_id = ANY($1) ORDER BY 1",
         [roots],
       );
       return rows.map((row: { root_execution_id: string }) => row.root_execution_id);

@@ -66,40 +66,6 @@ export async function recordsByStatus(
   );
 }
 
-/** Original (not replayed) records of a prompt version, a run in flight left out. */
-export async function recordsByVersion(
-  database: Queryable,
-  workflow: string,
-  promptVersion: string,
-  limit: number,
-): Promise<Turn[]> {
-  return recordsOf(
-    await rowsOf(
-      database,
-      `SELECT ${RECORD_COLUMNS} FROM agboss_execution_records WHERE workflow = $1
-       AND prompt_version = $2 AND replay_of IS NULL AND status <> 'running' ORDER BY seq LIMIT $3`,
-      [workflow, promptVersion, limit],
-    ),
-  );
-}
-
-/** The newest `limit` original answered records of a workflow, oldest first. */
-export async function recentOriginalRecords(
-  database: Queryable,
-  workflow: string,
-  limit: number,
-): Promise<Turn[]> {
-  return recordsOf(
-    await rowsOf(
-      database,
-      `SELECT * FROM (SELECT seq, ${RECORD_COLUMNS} FROM agboss_execution_records
-         WHERE workflow = $1 AND replay_of IS NULL AND status = 'answered'
-         ORDER BY seq DESC LIMIT $2) newest ORDER BY seq`,
-      [workflow, limit],
-    ),
-  );
-}
-
 /** The default size of a page of `findByStatus`, as recovery reads it. */
 const STATUS_PAGE_LIMIT = 100;
 

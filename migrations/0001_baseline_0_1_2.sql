@@ -237,6 +237,22 @@ CREATE TABLE IF NOT EXISTS agboss_execution_leases (
     yielded boolean DEFAULT false NOT NULL,
     superseded boolean DEFAULT false NOT NULL,
     finished boolean DEFAULT false NOT NULL,
+    CONSTRAINT agboss_execution_leases_token_check CHECK ((token >= 0)),
+    CONSTRAINT agboss_execution_leases_pkey PRIMARY KEY (tenant_id, root_execution_id)
+);
+
+-- #1341d: the status history of a thread, one row per change, written in the transaction of the
+-- change (a lease's mark, a record's status write). `seq` is 1 for the thread's first change.
+-- The fence of a tree (agbossjs/agboss#1336, #1458, #1471; the global lock order of agbossjs/postgres#92): one row per
+-- tree, keyed by its ROOT, with every mark a fenced write reads — the durable cancel, the stop, the operator's external
+-- pause with its fence (fenced_through_token), the framework's hold (hold_epoch only rises) — and, for an erasure, the
+-- owner and thread the tree is known by and the irreversible erased_at. It is a row of its own, not the root's lease
+-- row: a root's renewals and its children's fenced transactions no longer meet on one row. Lock order of every
+-- transaction that takes more than one: the child's lease row, fenced_effect_marks, this row, then the thread's lock;
+-- the root lease's token is read from the lease row by a plain unlocked SELECT, never locked from here.
+CREATE TABLE IF NOT EXISTS agboss_tree_fences (
+    tenant_id text NOT NULL COLLATE "C",
+    root_execution_id text NOT NULL COLLATE "C",
     cancel_requested_at timestamp with time zone,
     stop_requested_at timestamp with time zone,
     stop_mode text,
@@ -244,23 +260,22 @@ CREATE TABLE IF NOT EXISTS agboss_execution_leases (
     external_pause_reason text,
     external_pause_mode text,
     fenced_through_token integer,
-    -- the framework's hold of the tree (agbossjs/agboss#1458, ADR-0040): its own slot beside the operator's pause;
-    -- hold_epoch only rises, a raised hold fences the root lease's token (fenced_through_token)
     hold_reason text,
     hold_build text,
     held_at timestamp with time zone,
     lift_at timestamp with time zone,
     hold_epoch integer DEFAULT 0 NOT NULL,
-    CONSTRAINT agboss_execution_leases_hold_check CHECK (((hold_reason IS NULL) = (held_at IS NULL))),
-    CONSTRAINT agboss_execution_leases_token_check CHECK ((token >= 0)),
-    CONSTRAINT agboss_execution_leases_stop_mode_check CHECK ((stop_mode IS NULL OR stop_mode = ANY (ARRAY['after-step'::text, 'immediate'::text]))),
-    CONSTRAINT agboss_execution_leases_pause_mode_check CHECK ((external_pause_mode IS NULL OR external_pause_mode = ANY (ARRAY['after-step'::text, 'immediate'::text]))),
-    CONSTRAINT agboss_execution_leases_pkey PRIMARY KEY (tenant_id, root_execution_id)
+    owner_id text,
+    thread_id text,
+    erased_at timestamp with time zone,
+    CONSTRAINT agboss_tree_fences_pkey PRIMARY KEY (tenant_id, root_execution_id),
+    CONSTRAINT agboss_tree_fences_stop_mode_check CHECK ((stop_mode IS NULL OR stop_mode = ANY (ARRAY['after-step'::text, 'immediate'::text]))),
+    CONSTRAINT agboss_tree_fences_pause_mode_check CHECK ((external_pause_mode IS NULL OR external_pause_mode = ANY (ARRAY['after-step'::text, 'immediate'::text]))),
+    CONSTRAINT agboss_tree_fences_hold_check CHECK (((hold_reason IS NULL) = (held_at IS NULL)))
 );
-
--- #1341d: the status history of a thread, one row per change, written in the transaction of the
--- change (a lease's mark, a record's status write). `seq` is 1 for the thread's first change.
-CREATE INDEX IF NOT EXISTS agboss_execution_leases_held ON agboss_execution_leases (tenant_id COLLATE "C", root_execution_id COLLATE "C") WHERE (hold_reason IS NOT NULL);
+CREATE INDEX IF NOT EXISTS agboss_tree_fences_held ON agboss_tree_fences (tenant_id, root_execution_id) WHERE (hold_reason IS NOT NULL);
+CREATE INDEX IF NOT EXISTS agboss_tree_fences_by_owner ON agboss_tree_fences (tenant_id, owner_id, root_execution_id) WHERE (owner_id IS NOT NULL);
+CREATE INDEX IF NOT EXISTS agboss_tree_fences_by_thread ON agboss_tree_fences (tenant_id, thread_id, root_execution_id) WHERE (thread_id IS NOT NULL);
 
 CREATE TABLE IF NOT EXISTS agboss_thread_status_transitions (
     tenant_id text NOT NULL,

@@ -67,13 +67,13 @@ const rowOf = async (root: string) =>
   (
     await onSchema(
       database.url(),
-      "SELECT * FROM agboss_execution_leases WHERE tenant_id = 'default' AND root_execution_id = $1",
+      "SELECT * FROM agboss_tree_fences WHERE tenant_id = 'default' AND root_execution_id = $1",
       [root],
     )
   ).rows[0] as Record<string, unknown> | undefined;
 
 describe("the stop mark", () => {
-  it("is on a seed row before the first take, escalates after-step to immediate and never back", async () => {
+  it("is on the tree's fence row before the first take, escalates after-step to immediate and never back", async () => {
     const { leases } = leasesOn();
 
     await leases.requestStop(TREE("stop-1"), InterruptMode.AfterStep);
@@ -82,11 +82,7 @@ describe("the stop mark", () => {
     await leases.requestStop(TREE("stop-1"), InterruptMode.AfterStep);
 
     expect(await leases.stopOf(TREE("stop-1"))).toEqual({ mode: InterruptMode.Immediate });
-    expect(await rowOf("stop-1")).toMatchObject({
-      token: 0,
-      released: true,
-      stop_mode: "immediate",
-    });
+    expect(await rowOf("stop-1")).toMatchObject({ stop_mode: "immediate" });
     expect(await leases.stopOf(TREE("never"))).toBeUndefined();
     const taken = await leases.acquire("default", "stop-1", hours(1));
     expect(taken).toMatchObject({ token: 1 });

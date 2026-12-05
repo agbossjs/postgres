@@ -11,6 +11,7 @@ import { z } from "zod";
 import { PostgresConnection } from "../connection/postgres-connection.js";
 import { changesOf, firstRowOf, type Parameters } from "../connection/query.js";
 import { inPoolTransaction } from "../connection/transaction.js";
+import { inheritFence } from "./tree-fence.js";
 import { PostgresErasureLeases } from "./postgres-erasure-leases.repository.js";
 import { remainingSql, storeNow, storeNowOf } from "./store-time.js";
 
@@ -91,15 +92,12 @@ const YIELD = `UPDATE agboss_execution_leases SET yielded = true
 /**
  * The holder takes its own lease back at the next token (agbossjs/agboss#516), held again — matched
  * as `renew` matches it, so a lease already over or taken over is not reclaimed. Under an
- * `Immediate` external pause or a framework hold (agbossjs/agboss#1458) the new token inherits the fence in the same statement
- * (`fenced_through_token = GREATEST(itself, token + 1)`, agbossjs/agboss#1341c): the holder's first
+ * `Immediate` external pause or a framework hold (agbossjs/agboss#1458) the new token inherits the fence in the same
+ * transaction (`inheritFence`: `GREATEST(itself, token + 1)` on the tree's fence row, agbossjs/agboss#1341c, #1336): the holder's first
  * write is refused and it parks; under an `AfterStep` pause or after `unpause` the fence stays.
  */
 const RECLAIM = `UPDATE agboss_execution_leases
   SET token = token + 1, yielded = false,
-    fenced_through_token = CASE WHEN (is_externally_paused AND external_pause_mode = 'immediate')
-      OR hold_reason IS NOT NULL
-      THEN GREATEST(COALESCE(fenced_through_token, 0), token + 1) ELSE fenced_through_token END,
     expires_at = ${storeNow(6)} + $1::float8 * interval '1 millisecond'
   WHERE tenant_id = $2 AND root_execution_id = $3 AND holder_instance_id = $4
     AND token = $5 AND NOT released AND expires_at > ${storeNow(6)}
@@ -264,10 +262,15 @@ export class PostgresExecutionLeaseRepository extends PostgresErasureLeases {
   }
 
   async reclaim(held: ExecutionLease, duration: Milliseconds): Promise<ExecutionLease | undefined> {
-    const reclaimed = await this.#locked(held, RECLAIM, [
-      ...[duration, ...heldBy(held)],
-      storeNowOf(this.clock),
-    ]);
+    const parameters = [...[duration, ...heldBy(held)], storeNowOf(this.clock)];
+    // one transaction: the lease row locked and written, then — the lock order of agbossjs/agboss#1336 — the fence row,
+    // so the new token inherits an `Immediate` pause's or a hold's fence before any other transaction sees it
+    const reclaimed = await inPoolTransaction(this.connection.pool, async (client) => {
+      await client.query(LOCK_ROW, [held.tenantId, held.rootExecutionId]);
+      const row = await firstRowOf(client, RECLAIM, parameters);
+      if (row !== undefined) await inheritFence(client, held, ReclaimedRow.parse(row).token);
+      return row;
+    });
     if (reclaimed === undefined) return undefined;
     const { tenantId, rootExecutionId, holderInstanceId } = held;
     const row = ReclaimedRow.parse(reclaimed);
