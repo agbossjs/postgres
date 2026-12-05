@@ -1,7 +1,9 @@
 import { Injectable } from "@agboss/core";
+import { stepOf } from "@agboss/core/stores";
 import type { RunnableConfig } from "@langchain/core/runnables";
 import {
   BaseCheckpointSaver,
+  copyCheckpoint,
   type ChannelVersions,
   type Checkpoint,
   type CheckpointListOptions,
@@ -9,44 +11,63 @@ import {
   type CheckpointTuple,
   type PendingWrite,
 } from "@langchain/langgraph-checkpoint";
-import { PostgresSaver } from "@langchain/langgraph-checkpoint-postgres";
-import { latestByStepSql } from "../migrations/checkpoint-step-index.js";
+import type { DataMap } from "@agboss/core";
 import { PostgresConnection } from "../connection/postgres-connection.js";
-import { once } from "../connection/once.js";
-import { changesOf, rowsOf } from "../connection/query.js";
+import { changesOf, firstRowOf, rowsOf } from "../connection/query.js";
 import { inPoolTransaction } from "../connection/transaction.js";
-import { z } from "zod";
+import { checkTreeNotErased } from "./cancel-fence.js";
 import {
-  checkpointIdOf,
-  ROOT_CHECKPOINT,
-  ROOT_WRITES,
-  rootedRowOf,
-  withRoot,
-} from "./checkpoint-root.js";
+  checkpointRowOf,
+  DELETE_CHECKPOINTS,
+  DELETE_WRITES,
+  GET_BY_ID,
+  GET_LATEST,
+  GET_LATEST_BY_STEP,
+  listQueryOf,
+  PUT_CHECKPOINT,
+  PUT_REGULAR_WRITE,
+  PUT_SPECIAL_WRITE,
+  tupleOf,
+} from "./checkpoints/checkpoint-rows.js";
+import {
+  configOf,
+  keyOf,
+  listFilterOf,
+  matchesMetadata,
+  treeOf,
+  writeIndexOf,
+} from "./checkpoints/checkpoint-keys.js";
+import { CHECKPOINT_DATA_MAP } from "./data-maps/service-maps.js";
+import { erasingOn } from "./erasure/erase-by-map.js";
 
-const ThreadRow = z.object({ thread_id: z.string() });
+/** `checkpoint` (a copy) with `newVersions` laid over its channel versions: LangGraph's already are among them. */
+const withVersions = (checkpoint: Checkpoint, newVersions: ChannelVersions): Checkpoint => ({
+  ...checkpoint,
+  channel_versions: { ...checkpoint.channel_versions, ...newVersions },
+});
 
 /**
- * LangGraph's `BaseCheckpointSaver` on PostgreSQL (#265 AC7, #482): LangGraph's own `PostgresSaver`
- * on the instance's pool — one pool for every store — in the schema of the connection's
- * `search_path`, plus `ping()` for readiness. Its tables are created by the migrations
- * (`agboss-postgres migrate` calls `PostgresSaver.setup()`), never at start; they follow
- * LangGraph's own updates. Listed in `@Application({ providers })` with
- * `PostgresPausedExecutionRepository`, a pause survives a restart and is resumed on any instance;
- * recovery continues a `running` tree from its last checkpoint. It never ends the shared pool:
+ * LangGraph's `BaseCheckpointSaver` on PostgreSQL (agbossjs/agboss#265 AC7, #482, #1471 decision 61): direct SQL over two
+ * tables of the instance's schema, `agboss_checkpoints` and `agboss_checkpoint_writes`, the values as `this.serde` dumps
+ * them, inline — the shape of the core's SQLite saver and of the MongoDB one, never LangGraph's `PostgresSaver`. Each row
+ * is tagged with its run's tenant (`configurable.tenant_id`, `"default"` without one) and its tree's root
+ * (`configurable.root_execution_id`). Every write is one transaction that first reads the tree's fence row `FOR SHARE`:
+ * a tree erased in phase 2 refuses the write (`ExecutionError.Erased`), and an erasure that marks it waits for the write
+ * or is read by it. The tables are made by the migrations (`agboss-postgres migrate`), never at start. Listed in
+ * `@Application({ providers })` with `PostgresPausedExecutionRepository`, a pause survives a restart and is resumed on
+ * any instance; recovery continues a `running` tree from its last checkpoint. It never ends the shared pool:
  * `PostgresConnection` does, when the instance stops.
  */
 @Injectable({ deps: [PostgresConnection], effect: "writes-db" })
 export class PostgresCheckpointSaver extends BaseCheckpointSaver {
-  readonly #saver: () => Promise<PostgresSaver>;
+  /** What the store keeps of a person (agbossjs/agboss#1470, ADR-0037). */
+  static readonly dataMap: DataMap = CHECKPOINT_DATA_MAP;
+
+  /** Executes the data map's erasure for the scope (agbossjs/agboss#1471, ADR-0037). */
+  readonly eraseData = erasingOn(() => this.connection.pool, CHECKPOINT_DATA_MAP);
 
   constructor(private readonly connection: PostgresConnection) {
     super();
-    // built on first use: the schema is read from the database, and the constructor does no I/O
-    this.#saver = once(
-      async () =>
-        new PostgresSaver(connection.pool, this.serde, { schema: await connection.schema() }),
-    );
   }
 
   /** One `SELECT 1` (#300): what `app.checkReadiness()` asks of the checkpoint saver. */
@@ -55,114 +76,118 @@ export class PostgresCheckpointSaver extends BaseCheckpointSaver {
   }
 
   async getTuple(config: RunnableConfig): Promise<CheckpointTuple | undefined> {
-    return (await this.#saver()).getTuple(config);
+    const { threadId, namespace, checkpointId } = keyOf(config, "getTuple");
+    const row = await firstRowOf(
+      this.connection.pool,
+      checkpointId === undefined ? GET_LATEST : GET_BY_ID,
+      [threadId, namespace, ...(checkpointId === undefined ? [] : [checkpointId])],
+    );
+    return row === undefined ? undefined : this.#tupleOf(row);
   }
 
   /**
-   * The checkpoint of the thread and namespace newest by `(step, id)` (agbossjs/agboss#962, the
-   * core's optional `latestByStep`): one walk of `checkpoints_latest_by_step` for its id, then the
-   * saver's own read of it. The step is in the row `put` writes in one statement, so the answer is
-   * never stale or half-written.
+   * The checkpoint of the thread and namespace newest by `(step, id)` (agbossjs/agboss#962, the core's optional
+   * `latestByStep`): one walk of `agboss_checkpoints_latest_by_step`. The step is the core's `stepOf` of the metadata, in
+   * the row `put` writes, so the answer is never stale or half-written; `config`'s checkpoint id is ignored. A config that names no thread, or a thread
+   * or namespace that is no text, answers nothing and asks the database nothing (agbossjs/postgres#129).
    */
   async latestByStep(config: RunnableConfig): Promise<CheckpointTuple | undefined> {
     const threadId: unknown = config.configurable?.thread_id;
     const namespace: unknown = config.configurable?.checkpoint_ns ?? "";
+    // a config that names no thread, or a thread or namespace that is no text, reads nothing (agbossjs/postgres#129)
     if (typeof threadId !== "string" || typeof namespace !== "string") return undefined;
-    const schema = await this.connection.schema();
-    const { rows } = await this.connection.pool.query<{ checkpoint_id: string }>(
-      latestByStepSql(schema),
-      [threadId, namespace],
-    );
-    const id = rows[0]?.checkpoint_id;
-    if (id === undefined) return undefined;
-    return (await this.#saver()).getTuple({
-      configurable: { thread_id: threadId, checkpoint_ns: namespace, checkpoint_id: id },
-    });
+    const row = await firstRowOf(this.connection.pool, GET_LATEST_BY_STEP, [threadId, namespace]);
+    return row === undefined ? undefined : this.#tupleOf(row);
   }
 
   async *list(
     config: RunnableConfig,
-    options?: CheckpointListOptions,
+    options: CheckpointListOptions = {},
   ): AsyncGenerator<CheckpointTuple> {
-    yield* (await this.#saver()).list(config, options);
+    const query = listQueryOf(listFilterOf(config, options));
+    const rows = await rowsOf(this.connection.pool, query.sql, query.values);
+    let left = options.limit ?? Number.POSITIVE_INFINITY;
+    for (const row of rows) {
+      if (left <= 0) return;
+      const tuple = await this.#tupleOf(row);
+      if (!matchesMetadata(tuple, options)) continue;
+      left -= 1;
+      yield tuple;
+    }
   }
 
+  /**
+   * LangGraph's full signature (agbossjs/agboss#891): `newVersions` are the channel versions this checkpoint changed. The
+   * whole checkpoint is one row, its `channel_versions` with `newVersions` laid over them. The tenant and the root the
+   * config named are in the config it answers, so the next `put` and the writes of the checkpoint keep the tree they
+   * belong to.
+   */
   async put(
     config: RunnableConfig,
     checkpoint: Checkpoint,
     metadata: CheckpointMetadata,
     newVersions: ChannelVersions,
   ): Promise<RunnableConfig> {
-    // the versions LangGraph passes, as they are: the core's contract passes them too (#511)
-    const written = await (await this.#saver()).put(config, checkpoint, metadata, newVersions);
-    await this.#rooted(ROOT_CHECKPOINT, config, checkpointIdOf(written));
-    return withRoot(written, config);
-  }
-
-  async putWrites(
-    config: RunnableConfig,
-    writes: PendingWrite[],
-    taskId: string,
-    taskPath?: string,
-  ): Promise<void> {
-    await (await this.#saver()).putWrites(config, writes, taskId, taskPath);
-    await this.#rooted(ROOT_WRITES, config, checkpointIdOf(config), [taskId]);
+    const key = keyOf(config, "put");
+    const [[checkpointType, dumped], [metadataType, dumpedMetadata]] = await Promise.all([
+      this.serde.dumpsTyped(withVersions(copyCheckpoint(checkpoint), newVersions)),
+      this.serde.dumpsTyped(metadata),
+    ]);
+    await inPoolTransaction(this.connection.pool, async (client) => {
+      const tree = await treeOf(client, key);
+      await checkTreeNotErased(client, tree, "putCheckpoint");
+      await changesOf(client, PUT_CHECKPOINT, [
+        ...[tree.tenantId, tree.rootExecutionId, key.threadId, key.namespace, checkpoint.id],
+        ...[key.checkpointId ?? null, checkpointType, dumped, metadataType, dumpedMetadata],
+        stepOf(metadata),
+      ]);
+    });
+    return configOf(key, checkpoint.id);
   }
 
   /**
-   * Deletes a tree's checkpoints (agbossjs/agboss#1321d): the thread `rootExecutionId` and every
-   * thread whose stored `root_id` is it — never a range or a prefix of thread ids, so no id can
-   * reach another tree's rows (`<id>x`, `<id>0/child/…` stay). The checkpoints, their pending
-   * writes and the blobs of their threads, in one transaction.
+   * A task's pending writes, one transaction: a regular write is kept as first written and locks nothing it leaves alone,
+   * a special one (an error, an interrupt) replaces its own. The rows are written in key order — the special ones, at
+   * their negative indexes, then the regular ones — so two writers of one task's rows wait for one another and never
+   * deadlock (agbossjs/agboss#1321, #149); a task's statements never touch another task's rows.
    */
-  async deleteThread(rootExecutionId: string): Promise<void> {
+  async putWrites(config: RunnableConfig, writes: PendingWrite[], taskId: string): Promise<void> {
+    const key = keyOf(config, "putWrites");
+    if (key.checkpointId === undefined)
+      throw new Error("PostgresCheckpointSaver.putWrites: the config has no checkpoint_id");
+    const { checkpointId } = key;
+    const dumped = new Map<number, { channel: string; type: string; bytes: Uint8Array }>();
+    for (const [position, [channel, value]] of writes.entries()) {
+      const [type, bytes] = await this.serde.dumpsTyped(value);
+      // two special writes to one channel share an index: the later one replaces the earlier, as one by one
+      dumped.set(writeIndexOf(channel, position), { channel, type, bytes });
+    }
+    if (dumped.size === 0) return;
     await inPoolTransaction(this.connection.pool, async (client) => {
-      const threads = await rowsOf(
-        client,
-        `SELECT DISTINCT thread_id FROM (
-           SELECT thread_id FROM checkpoints WHERE root_id = $1 OR thread_id = $1
-           UNION SELECT thread_id FROM checkpoint_writes WHERE root_id = $1 OR thread_id = $1
-         ) found`,
-        [rootExecutionId],
-      );
-      const ids = threads.map((row) => ThreadRow.parse(row).thread_id);
-      await changesOf(client, "DELETE FROM checkpoint_blobs WHERE thread_id = ANY($1::text[])", [
-        ids,
-      ]);
-      await changesOf(
-        client,
-        "DELETE FROM checkpoint_writes WHERE root_id = $1 OR thread_id = $1",
-        [rootExecutionId],
-      );
-      await changesOf(client, "DELETE FROM checkpoints WHERE root_id = $1 OR thread_id = $1", [
-        rootExecutionId,
-      ]);
+      const tree = await treeOf(client, key);
+      await checkTreeNotErased(client, tree, "putCheckpointWrites");
+      for (const [index, write] of [...dumped].sort(([first], [second]) => first - second)) {
+        await changesOf(client, index >= 0 ? PUT_REGULAR_WRITE : PUT_SPECIAL_WRITE, [
+          ...[tree.tenantId, tree.rootExecutionId, key.threadId, key.namespace, checkpointId],
+          ...[taskId, index, write.channel, write.type, write.bytes],
+        ]);
+      }
     });
   }
 
   /**
-   * Stores the tree's root execution id on the rows just written (its config names it): the
-   * checkpoint row of a `put`, the pending writes of the one task of a `putWrites` (`only`, its id).
+   * Deletes a tree's checkpoints (agbossjs/agboss#1321d): the thread `rootExecutionId` and every thread whose stored root
+   * is it — never a range or a prefix of thread ids, so no id can reach another tree's rows (`<id>x`, `<id>0/child/…`
+   * stay). The pending writes, then the checkpoints, in one transaction.
    */
-  async #rooted(
-    sql: string,
-    config: RunnableConfig,
-    checkpointId: unknown,
-    only: readonly string[] = [],
-  ): Promise<void> {
-    const row = rootedRowOf(config, checkpointId);
-    if (row === undefined) return;
-    await changesOf(this.connection.pool, sql, [
-      ...[row.root, row.threadId, row.namespace, row.checkpointId],
-      ...only,
-    ]);
+  async deleteThread(rootExecutionId: string): Promise<void> {
+    await inPoolTransaction(this.connection.pool, async (client) => {
+      await changesOf(client, DELETE_WRITES, [rootExecutionId]);
+      await changesOf(client, DELETE_CHECKPOINTS, [rootExecutionId]);
+    });
   }
 
-  /**
-   * LangGraph's `PostgresSaver` versions: one past the integer part plus a random fraction, so two
-   * branches from one checkpoint never share a blob — the saver's own rule, which its blobs rely on.
-   */
-  override getNextVersion(current: number | undefined): number {
-    return Math.floor(super.getNextVersion(current)) + Math.random();
+  #tupleOf(row: unknown): Promise<CheckpointTuple> {
+    return tupleOf(this.connection.pool, this.serde, checkpointRowOf(row));
   }
 }

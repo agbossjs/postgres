@@ -14,7 +14,6 @@ import { BlackholeProxy } from "../support/blackhole-proxy.js";
 import { createSchema, dropSchema, onSchema, serverUrl } from "../support/database.js";
 import { migrationsFolder } from "../support/migration-folders.js";
 import { historyOf, tablesOf } from "../support/schema-dump.js";
-import { closeHolders, holdSnapshot, until, validityOf } from "../support/step-index.js";
 
 /**
  * The start-up check of `PostgresConnection.onInit` (`checkSchema`) on its own: what it decides from
@@ -25,7 +24,6 @@ const schemas: string[] = [];
 const pools: pg.Pool[] = [];
 const proxies: BlackholeProxy[] = [];
 afterEach(async () => {
-  await closeHolders();
   for (const pool of pools.splice(0)) await pool.end();
   for (const proxy of proxies.splice(0)) await proxy.close();
   for (const schema of schemas.splice(0)) await dropSchema(schema);
@@ -182,31 +180,6 @@ describe("checkSchema: SchemaSetup.MigrateOnStart", () => {
     });
 
     expect(await historyOf(url)).toHaveLength(3);
-  });
-
-  it("does not wait for the checkpoint index: the start passes while its build waits (agbossjs/agboss#962)", async () => {
-    const { url } = await fresh();
-    await migrateWith({ url }, upTo(2));
-    await onSchema(url, "DROP INDEX checkpoints_latest_by_step");
-    // an old snapshot open: a CREATE INDEX CONCURRENTLY waits for it
-    await holdSnapshot(url);
-
-    const started = checkSchema({
-      url,
-      pool: poolOf(url),
-      schemaSetup: SchemaSetup.MigrateOnStart,
-      files: ALL,
-    });
-    const held = new Promise<"held">((resolve) =>
-      setTimeout(() => {
-        resolve("held");
-      }, 15_000),
-    );
-
-    expect(await Promise.race([started.then(() => "passed" as const), held])).toBe("passed");
-    expect(await historyOf(url)).toHaveLength(3);
-    await closeHolders();
-    await until(async () => (await validityOf(url)) === true);
   });
 });
 

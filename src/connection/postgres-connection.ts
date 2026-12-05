@@ -1,4 +1,4 @@
-import { Injectable, type OnDestroy, type OnInit } from "@agboss/core";
+import { AllowInProcessState, Injectable, type OnDestroy, type OnInit } from "@agboss/core";
 import pg from "pg";
 import { z } from "zod";
 import { migrationsIn } from "../migrations/files.js";
@@ -93,6 +93,10 @@ export function listenerOf(
  * fails, ends the pool; at `onDestroy`, after its stores, it ends the pool. The DI token a subclass
  * of a PostgreSQL store names in its `deps`.
  */
+@AllowInProcessState({
+  reason:
+    "the connection is a process's own pool: its settings, its open listeners and its closed set are keyed by the connection object, never shared across instances",
+})
 @Injectable({ deps: [DATABASE_SETTINGS], effect: "writes-db" })
 export class PostgresConnection implements OnInit, OnDestroy, OnAbandon {
   /** The instance's pool: every store's statements, every transaction's connection. */

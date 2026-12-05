@@ -1,6 +1,6 @@
 import { ComponentKind, ExecutionHistoryStatus, type ExecutionHistoryRecord } from "@agboss/core";
 import { CostCategory } from "@agboss/core/stores";
-import { usd } from "@agboss/core/units";
+import { usd, type Usd } from "@agboss/core/units";
 import { describe, expect, it } from "vitest";
 import { PostgresExecutionHistoryRepository } from "../../src/index.js";
 import { testDatabase } from "../support/database.js";
@@ -22,7 +22,7 @@ const LATER = new Date("2026-02-01T00:00:00.000Z");
 const recordOf = (executionId: string, status = ExecutionHistoryStatus.Finished) =>
   ({
     path: ["a", "b"],
-    scope: [{ name: "kept" }],
+    scope: [],
     outdatedValues: [],
     spend: {
       totalUsd: usd(0),
@@ -34,7 +34,10 @@ const recordOf = (executionId: string, status = ExecutionHistoryStatus.Finished)
       cacheReadTokens: 0,
       cacheWriteTokens: 0,
       byCaller: {},
-      byCategory: Object.fromEntries(Object.values(CostCategory).map((c) => [c, usd(0)])),
+      byCategory: Object.fromEntries(Object.values(CostCategory).map((c) => [c, usd(0)])) as Record<
+        CostCategory,
+        Usd
+      >,
       byModel: {},
       byProvider: {},
       trace: [],
@@ -59,7 +62,7 @@ const recordOf = (executionId: string, status = ExecutionHistoryStatus.Finished)
     contexts: { tenant: { tenantId: "races" }, execution: {} },
     feedback: [],
     anomalies: [],
-  }) as unknown as ExecutionHistoryRecord;
+  }) as ExecutionHistoryRecord;
 
 const entry = (comment: string) => ({
   recordedAt: START,

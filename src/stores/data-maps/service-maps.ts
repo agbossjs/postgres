@@ -176,3 +176,27 @@ export const CHILD_EXECUTION_QUEUE_DATA_MAP: DataMap = {
     ),
   },
 };
+
+/** The agent loop's checkpoints and their pending writes, serialized values inline (`PostgresCheckpointSaver`): tenant, thread and tree keyed. */
+export const CHECKPOINT_DATA_MAP: DataMap = {
+  collections: {
+    agboss_checkpoints: collection(
+      Delete,
+      { [Tenant]: "tenant_id", [Thread]: "thread_id", [Root]: "root_execution_id" },
+      {
+        [Payload]: "checkpoint, metadata",
+        [None]:
+          "tenant_id, root_execution_id, thread_id, checkpoint_ns, checkpoint_id, parent_checkpoint_id, checkpoint_type, metadata_type, step",
+      },
+    ),
+    agboss_checkpoint_writes: collection(
+      Delete,
+      { [Tenant]: "tenant_id", [Thread]: "thread_id", [Root]: "root_execution_id" },
+      {
+        [Payload]: "value",
+        [None]:
+          "tenant_id, root_execution_id, thread_id, checkpoint_ns, checkpoint_id, task_id, idx, channel, value_type",
+      },
+    ),
+  },
+};

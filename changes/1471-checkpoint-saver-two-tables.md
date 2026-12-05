@@ -1,0 +1,8 @@
+---
+section: Breaking
+issue: 1471
+---
+
+**`PostgresCheckpointSaver` is direct SQL over two tables** (agbossjs/agboss#1471, decision 61): `agboss_checkpoints` and `agboss_checkpoint_writes` hold the serialized checkpoint, metadata and write bytes inline (as the core's SQLite saver and the MongoDB one do), each row tagged with its tenant (`configurable.tenant_id`, `"default"` without one) and the root of its tree (`configurable.root_execution_id`, else the one the thread's rows store, else the thread id's first segment). LangGraph's `PostgresSaver`, its `checkpoints`, `checkpoint_blobs`, `checkpoint_writes` and `checkpoint_migrations` tables and the random fraction of `getNextVersion` are gone; the package no longer depends on `@langchain/langgraph-checkpoint-postgres`. `put` and `putWrites` are one transaction that reads the tree's `agboss_tree_fences.erased_at` `FOR SHARE` first: an erased tree refuses the write (`ExecutionError.Erased`), and a phase 2 that marks the tree waits for the write or is read by it. A task's `putWrites` touches only its own rows, in key order (the deadlock rules of #149/#152 stay). The newest checkpoint by step (`latestByStep`) is one walk of `agboss_checkpoints_latest_by_step` over the `step` written with the row. The saver declares its data map and implements `eraseData`.
+
+The migration run no longer sets up LangGraph's tables or builds the checkpoint index in a step of its own: `MigrationReport.checkpointMigrations` and `.stepIndex`, `StepIndexResult`, `PostgresStepIndexError` and the command's index lines are removed; the index is created with the table by the baseline.

@@ -40,7 +40,9 @@ async function put(saver: PostgresCheckpointSaver, threadId: string, root?: stri
 }
 
 /** The threads of a table, sorted here by code unit: the database's collation (`en_US`) orders `/` and digits its own way. */
-const threadsOf = async (table: "checkpoints" | "checkpoint_writes"): Promise<string[]> =>
+const threadsOf = async (
+  table: "agboss_checkpoints" | "agboss_checkpoint_writes",
+): Promise<string[]> =>
   (await onSchema(database.url(), `SELECT DISTINCT thread_id FROM ${table}`)).rows
     .map((row) => (row as { thread_id: string }).thread_id)
     .sort();
@@ -59,7 +61,7 @@ describe("PostgresCheckpointSaver.deleteThread by root (agbossjs/agboss#1321d)",
 
     await saver.deleteThread("root");
 
-    for (const table of ["checkpoints", "checkpoint_writes"] as const)
+    for (const table of ["agboss_checkpoints", "agboss_checkpoint_writes"] as const)
       expect(await threadsOf(table)).toEqual(["root/child/x-evil", "root0/child/x", "rootx"]);
     expect(await saver.getTuple(at("root"))).toBeUndefined();
     expect(await saver.getTuple(at("remote-1"))).toBeUndefined();
@@ -92,11 +94,11 @@ describe("PostgresCheckpointSaver.deleteThread by root (agbossjs/agboss#1321d)",
     expect(second.configurable?.root_execution_id).toBe("z-root");
     const { rows } = await onSchema(
       database.url(),
-      "SELECT checkpoint_id, root_id FROM checkpoints WHERE thread_id = 'chain/child/z' ORDER BY 1",
+      "SELECT checkpoint_id, root_execution_id FROM agboss_checkpoints WHERE thread_id = 'chain/child/z' ORDER BY 1",
     );
     expect(rows).toEqual([
-      { checkpoint_id: "c-1", root_id: "z-root" },
-      { checkpoint_id: "c-2", root_id: "z-root" },
+      { checkpoint_id: "c-1", root_execution_id: "z-root" },
+      { checkpoint_id: "c-2", root_execution_id: "z-root" },
     ]);
     // a put whose config names no root answers the config as written
     const plain = await saver.put(
@@ -114,10 +116,10 @@ describe("PostgresCheckpointSaver.deleteThread by root (agbossjs/agboss#1321d)",
 
     const { rows } = await onSchema(
       database.url(),
-      "SELECT root_id FROM checkpoints WHERE thread_id = 'plain/child/p1'",
+      "SELECT root_execution_id FROM agboss_checkpoints WHERE thread_id = 'plain/child/p1'",
     );
 
-    expect(rows).toEqual([{ root_id: "plain" }]);
+    expect(rows).toEqual([{ root_execution_id: "plain" }]);
   });
 
   it("deleting a root nothing has is a no-op", async () => {

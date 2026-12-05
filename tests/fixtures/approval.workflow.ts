@@ -13,6 +13,7 @@ import {
   WorkflowFinish,
   WorkflowStart,
   type ToolHandler,
+  AllowAmbientEffects,
 } from "@agboss/core";
 import {
   CircuitBreakerPolicy,
@@ -64,6 +65,9 @@ export class QueuedShipApprovalChannel {
   input: JobDto,
   output: DoneDto,
   deps: [ApplicationContext],
+})
+@AllowAmbientEffects({
+  reason: "test fixture of the process tests: it logs to stdout and reads the test's environment",
 })
 export class ShipTool implements ToolHandler<JobDto, DoneDto> {
   constructor(private readonly applicationContext: ApplicationContext) {}
@@ -152,6 +156,9 @@ export class ApprovalWorkflow {}
   input: JobDto,
   output: DoneDto,
   deps: [ApplicationContext],
+})
+@AllowAmbientEffects({
+  reason: "test fixture of the process tests: it logs to stdout and reads the test's environment",
 })
 export class ReshipTool implements ToolHandler<JobDto, DoneDto> {
   constructor(private readonly applicationContext: ApplicationContext) {}

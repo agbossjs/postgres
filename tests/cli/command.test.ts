@@ -32,10 +32,8 @@ describe("agboss-postgres migrate", () => {
     expect(first.lines.slice(0, 1)).toEqual([
       expect.stringMatching(/^applied 0001_baseline_0_1_2 \(t_/),
     ]);
-    expect(first.lines[1]).toMatch(/^applied \d+ LangGraph checkpoint migration\(s\)$/);
     expect(second.lines).toEqual([
       expect.stringMatching(/^nothing to apply: t_\w+ is at migration 1$/),
-      expect.stringMatching(/^index checkpoints_latest_by_step \(t_\w+\) is ready$/),
     ]);
     expect([...first.errors, ...second.errors]).toEqual([]);
   });
@@ -45,7 +43,7 @@ describe("agboss-postgres migrate", () => {
     const io = ioOf({ POSTGRES_URL: url });
 
     expect(await runCommand(["migrate"], io)).toBe(ExitCode.Ok);
-    expect(io.lines).toHaveLength(3);
+    expect(io.lines).toHaveLength(1);
   });
 
   it("agbossjs/agboss#891: DATABASE_URL is still read for one release, when POSTGRES_URL is unset", async () => {
@@ -53,7 +51,7 @@ describe("agboss-postgres migrate", () => {
     const io = ioOf({ DATABASE_URL: url });
 
     expect(await runCommand(["migrate"], io)).toBe(ExitCode.Ok);
-    expect(io.lines).toHaveLength(3);
+    expect(io.lines).toHaveLength(1);
     expect(USAGE).toContain("DATABASE_URL is still read when POSTGRES_URL is unset");
   });
 

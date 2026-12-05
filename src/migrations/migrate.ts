@@ -2,10 +2,7 @@ import pg from "pg";
 import { z } from "zod";
 import { migrationsIn, newestVersionOf, type MigrationFile } from "./files.js";
 import { appliedMigrationsOf, HISTORY_TABLE, pendingMigrations } from "./history.js";
-import { StepIndexFailure, stepIndexAfter, type StepIndexResult } from "./checkpoint-step-index.js";
-import { PostgresStepIndexError } from "../errors.js";
 import { refuseLiveLeases } from "./live-leases.js";
-import { setupCheckpoints } from "./checkpoint-setup.js";
 import { inTransaction } from "../connection/transaction.js";
 import { onConnectOf } from "../connection/utc-session.js";
 import { checkedSchemaOf, quotedIdentifier } from "../connection/settings.js";
@@ -55,15 +52,6 @@ export interface MigrationReport {
   readonly applied: readonly AppliedMigrationReport[];
   /** The newest migration applied to the database now. */
   readonly version: number;
-  /** How many of LangGraph's own checkpoint migrations (`PostgresSaver.setup()`) this run applied. */
-  readonly checkpointMigrations: number;
-  /**
-   * What the run did to the checkpoint index `checkpoints_latest_by_step` (agbossjs/agboss#962):
-   * `built` it, found it `present` (valid), or `skipped` it because another run holds its build's
-   * lock. Unset when the run did not wait for the index (a start that migrates builds it in the
-   * background).
-   */
-  readonly stepIndex?: StepIndexResult;
 }
 
 /**
@@ -76,9 +64,9 @@ const SchemaRow = z.object({ schema: z.string().nullable() });
 
 /**
  * Applies this package's migrations (`migrations/NNNN_<name>.sql`) not yet applied to the
- * database, each in its own transaction, then LangGraph's checkpoint tables
- * (`PostgresSaver.setup()`), all under one advisory lock — so concurrent runs serialize, and a run
- * after them applies nothing. An applied migration whose file changed fails the run before
+ * database, each in its own transaction, all under one advisory lock — so concurrent runs
+ * serialize, and a run after them applies nothing. The checkpoint tables are among them
+ * (agbossjs/agboss#1471): no other library makes a table. An applied migration whose file changed fails the run before
  * anything is applied (`PostgresMigrationChangedError`); a database a newer package migrated fails
  * it too (`PostgresSchemaTooNewError`). The command `agboss-postgres migrate` runs it.
  */
@@ -86,24 +74,17 @@ export function migratePostgres(options: MigratePostgresOptions): Promise<Migrat
   return migrateWith(options, migrationsIn());
 }
 
-/**
- * `migratePostgres` with the migrations given (a test's folder). After them, the migration lock
- * released, the checkpoint index is built (`buildStepIndex`, agbossjs/agboss#962): awaited — a
- * command is done when its index is —, or `indexInBackground` (a start that migrates: the pod
- * serves while it builds; a failed build is a slower read, the next run builds it).
- */
+/** `migratePostgres` with the migrations given (a test's folder). */
 export async function migrateWith(
   options: MigrationRunOptions,
   files: readonly MigrationFile[],
-  indexInBackground = false,
 ): Promise<MigrationReport> {
   options.signal?.throwIfAborted();
   const schema = checkedSchemaOf(options.schema);
-  // two connections: the lock's session, and the one LangGraph's setup takes from the pool — both
-  // in `schema` (its search_path, set on every connection by `onConnect`) when one is given
+  // the lock's session, in `schema` (its search_path, set on every connection by `onConnect`) when one is given
   const pool = new pg.Pool({
     connectionString: options.url,
-    max: 2,
+    max: 1,
     // agbossjs/agboss#989: a database that never answers the start fails the run, never hangs it
     connectionTimeoutMillis: connectTimeoutOf(options.url),
     onConnect: onConnectOf(schema),
@@ -116,27 +97,13 @@ export async function migrateWith(
     try {
       if (schema !== undefined) await createSchema(client, schema);
       const run = {
-        pool,
         client,
         files,
         schema,
         signal: options.signal,
         allowLiveLeases: options.allowLiveLeases,
       };
-      const report = await underLock(client, () => migrateLocked(run));
-      const stepIndex = await stepIndexAfter(options, report.schema, indexInBackground).catch(
-        (failure: unknown) => {
-          // the migrations are committed: say so, with what this run applied (agbossjs/agboss#1102)
-          throw failure instanceof StepIndexFailure
-            ? new PostgresStepIndexError({
-                report,
-                cause: failure.cause,
-                invalidIndexLeft: failure.invalidIndexLeft,
-              })
-            : new PostgresStepIndexError({ report, cause: failure });
-        },
-      );
-      return stepIndex === undefined ? report : { ...report, stepIndex };
+      return await underLock(client, () => migrateLocked(run));
     } finally {
       client.release();
     }
@@ -176,16 +143,14 @@ async function underLock<TResult>(
   ]);
   // a failed run keeps the lock until its session ends, right after (the run's pool is ended)
   const result = await work();
-  // released before the index step: its build waits for every transaction, a waiter's among them
   await client.query("SELECT pg_advisory_unlock($1, hashtext(current_schema()))", [
     MIGRATION_LOCK_KEY,
   ]);
   return result;
 }
 
-/** One run: its pool and lock session, the files, the schema it was given, its signal. */
+/** One run: its lock session, the files, the schema it was given, its signal. */
 interface MigrationRun {
-  readonly pool: pg.Pool;
   readonly client: pg.PoolClient;
   readonly files: readonly MigrationFile[];
   readonly schema: string | undefined;
@@ -194,7 +159,7 @@ interface MigrationRun {
 }
 
 async function migrateLocked(run: MigrationRun): Promise<MigrationReport> {
-  const { pool, client, files, signal } = run;
+  const { client, files, signal } = run;
   signal?.throwIfAborted();
   const schema = await currentSchemaOf(client);
   // the file's statements run in the schema whatever they set themselves (#891): the files are
@@ -223,8 +188,7 @@ async function migrateLocked(run: MigrationRun): Promise<MigrationReport> {
     });
     applied.push({ version: file.version, name: file.name });
   }
-  const checkpointMigrations = await setupCheckpoints(pool, client, schema);
-  return { schema, applied, version: newestVersionOf(files), checkpointMigrations };
+  return { schema, applied, version: newestVersionOf(files) };
 }
 
 /** The schema the connection creates its tables in; none (an empty `search_path`) fails the run. */

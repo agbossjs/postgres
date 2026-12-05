@@ -208,9 +208,7 @@ export interface MigratePostgresOptions {
 // @public
 export interface MigrationReport {
     readonly applied: readonly AppliedMigrationReport[];
-    readonly checkpointMigrations: number;
     readonly schema: string;
-    readonly stepIndex?: StepIndexResult;
     readonly version: number;
 }
 
@@ -273,18 +271,17 @@ export class PostgresA2ATaskRepository extends A2ATaskRepository {
 // @public
 export class PostgresCheckpointSaver extends BaseCheckpointSaver {
     constructor(connection: PostgresConnection);
+    static readonly dataMap: DataMap;
     deleteThread(rootExecutionId: string): Promise<void>;
-    getNextVersion(current: number | undefined): number;
+    readonly eraseData: (target: ErasureTarget) => Promise<StoreErasure>;
     // (undocumented)
     getTuple(config: RunnableConfig): Promise<CheckpointTuple | undefined>;
     latestByStep(config: RunnableConfig): Promise<CheckpointTuple | undefined>;
     // (undocumented)
     list(config: RunnableConfig, options?: CheckpointListOptions): AsyncGenerator<CheckpointTuple>;
     ping(): Promise<void>;
-    // (undocumented)
     put(config: RunnableConfig, checkpoint: Checkpoint, metadata: CheckpointMetadata, newVersions: ChannelVersions): Promise<RunnableConfig>;
-    // (undocumented)
-    putWrites(config: RunnableConfig, writes: PendingWrite[], taskId: string, taskPath?: string): Promise<void>;
+    putWrites(config: RunnableConfig, writes: PendingWrite[], taskId: string): Promise<void>;
 }
 
 // @public
@@ -817,6 +814,7 @@ export class PostgresSchemaIncompatibleError extends AGBossError {
     constructor(versions: {
         readonly found: string;
         readonly expected: string;
+        readonly cause?: unknown;
     });
     // (undocumented)
     static readonly code: "postgres.schema-incompatible";
@@ -878,27 +876,6 @@ export interface PostgresSettingsErrorOptions {
 }
 
 // @public
-export class PostgresStepIndexError extends AGBossError {
-    constructor(options: PostgresStepIndexErrorOptions);
-    // (undocumented)
-    static readonly code: "postgres.step-index-failed";
-    // (undocumented)
-    readonly code: typeof PostgresStepIndexError.code;
-    readonly invalidIndexLeft: boolean;
-    // (undocumented)
-    name: string;
-    readonly report: MigrationReport;
-}
-
-// @public
-export interface PostgresStepIndexErrorOptions {
-    // (undocumented)
-    readonly cause: unknown;
-    readonly invalidIndexLeft?: boolean;
-    readonly report: MigrationReport;
-}
-
-// @public
 export function requirePostgresTransaction(): PoolClient;
 
 export { SchemaSetup }
@@ -909,9 +886,6 @@ export interface SchemaVersions {
     readonly cause?: unknown;
     readonly expected: number;
 }
-
-// @public
-export type StepIndexResult = "built" | "present" | "skipped";
 
 // Warnings were encountered during analysis:
 //
@@ -950,10 +924,6 @@ export type StepIndexResult = "built" | "present" | "skipped";
 // src/errors.ts - (ae-undocumented) Missing documentation for "code".
 // src/errors.ts - (ae-undocumented) Missing documentation for "code".
 // src/errors.ts - (ae-undocumented) Missing documentation for "name".
-// src/errors.ts - (ae-undocumented) Missing documentation for "cause".
-// src/errors.ts - (ae-undocumented) Missing documentation for "code".
-// src/errors.ts - (ae-undocumented) Missing documentation for "code".
-// src/errors.ts - (ae-undocumented) Missing documentation for "name".
 // src/migrations/migrate.ts - (ae-undocumented) Missing documentation for "version".
 // src/migrations/migrate.ts - (ae-undocumented) Missing documentation for "name".
 // src/stores/postgres-a2a-direct-message.repository.ts - (ae-undocumented) Missing documentation for "store".
@@ -975,8 +945,6 @@ export type StepIndexResult = "built" | "present" | "skipped";
 // src/stores/postgres-a2a-task.repository.ts - (ae-undocumented) Missing documentation for "list".
 // src/stores/postgres-checkpoint-saver.ts - (ae-undocumented) Missing documentation for "getTuple".
 // src/stores/postgres-checkpoint-saver.ts - (ae-undocumented) Missing documentation for "list".
-// src/stores/postgres-checkpoint-saver.ts - (ae-undocumented) Missing documentation for "put".
-// src/stores/postgres-checkpoint-saver.ts - (ae-undocumented) Missing documentation for "putWrites".
 // src/stores/postgres-child-execution-queue.repository.ts - (ae-undocumented) Missing documentation for "ping".
 // src/stores/postgres-child-execution-queue.repository.ts - (ae-undocumented) Missing documentation for "saveIfAbsent".
 // src/stores/postgres-child-execution-queue.repository.ts - (ae-undocumented) Missing documentation for "findByTenantIdAndExecutionId".

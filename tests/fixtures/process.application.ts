@@ -115,6 +115,8 @@ export class ProcessMesh {}
   name: "postgres-process-application",
   version: "1.0.0",
   storage: ProcessDatabaseStorage,
+  // the output ceiling of every model call (agbossjs/agboss#1462): the fixtures' offline and priced models have none of their own
+  defaults: { models: { maxTokens: 4096 } },
   workflows: [
     TakeoverWorkflow,
     BatchWorkflow,

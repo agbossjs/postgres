@@ -13,6 +13,7 @@ import {
   WorkflowFinish,
   WorkflowStart,
   type BudgetHandler,
+  AllowAmbientEffects,
 } from "@agboss/core";
 import { A2AEndpoint } from "@agboss/core/a2a";
 import {
@@ -64,6 +65,9 @@ const BREAKER = CircuitBreakerPolicy.fixed({
   circuitBreakerPolicy: BREAKER,
   deps: [ApplicationContext],
 })
+@AllowAmbientEffects({
+  reason: "test fixture of the process tests: it logs to stdout and reads the test's environment",
+})
 export class PricedModelProvider {
   constructor(private readonly applicationContext: ApplicationContext) {}
 
@@ -85,6 +89,9 @@ export class PricedModelProvider {
   circuitBreakerPolicy: BREAKER,
   rateLimitPolicy: RateLimitPolicy.of({ maxConcurrentCalls: 1 }),
   deps: [ApplicationContext, Clock],
+})
+@AllowAmbientEffects({
+  reason: "test fixture of the process tests: it logs to stdout and reads the test's environment",
 })
 export class LimitedModelProvider {
   constructor(
@@ -138,6 +145,9 @@ export class SpendWorkflow {}
 
 /** The spend workflow's own execution budget: only the tenant's day limits it. */
 @Budget({ name: "spend-execution-budget", scope: BudgetScope.Execution, workflow: SpendWorkflow })
+@AllowAmbientEffects({
+  reason: "test fixture of the process tests: it logs to stdout and reads the test's environment",
+})
 export class SpendExecutionBudget implements BudgetHandler {
   maxSpend(): Usd {
     return usd(100);

@@ -13,6 +13,8 @@ import {
   type ActionHandler,
   type InputOf,
   type OutputOf,
+  AllowAmbientEffects,
+  AllowInProcessState,
 } from "@agboss/core";
 import { hours, seconds } from "@agboss/core/units";
 import { PostgresConnection } from "../../src/index.js";
@@ -96,6 +98,12 @@ async function charged(
   output: DoneDto,
   deps: [ApplicationContext, ExecutionContext, Idempotency, PostgresConnection],
 })
+@AllowAmbientEffects({
+  reason: "test fixture of the process tests: it logs to stdout and reads the test's environment",
+})
+@AllowInProcessState({
+  reason: "test fixture of the process tests: the gate a test opens is per process",
+})
 export class ChargeAction implements ActionHandler<ChargeAction> {
   constructor(
     readonly applicationContext: ApplicationContext,
@@ -118,6 +126,12 @@ export class ChargeAction implements ActionHandler<ChargeAction> {
   input: { job: JobDto },
   output: DoneDto,
   deps: [ApplicationContext, ExecutionContext, Idempotency, PostgresConnection],
+})
+@AllowAmbientEffects({
+  reason: "test fixture of the process tests: it logs to stdout and reads the test's environment",
+})
+@AllowInProcessState({
+  reason: "test fixture of the process tests: the gate a test opens is per process",
 })
 export class OrderChargeAction implements ActionHandler<OrderChargeAction> {
   constructor(

@@ -636,3 +636,43 @@ CREATE TABLE IF NOT EXISTS agboss_actor_rewrites (
     key_checks text[] DEFAULT '{}' NOT NULL,
     CONSTRAINT agboss_actor_rewrites_pkey PRIMARY KEY (tenant_id, lookup_hash)
 );
+
+-- The agent loop's checkpoints and their pending writes (agbossjs/agboss#1471, decision 61): LangGraph's own
+-- tables are not used. The serialized bytes are inline, ids compare by byte (COLLATE "C", the order `latestByStep` and
+-- `getTuple` rely on). Every row carries the tree it belongs to (`tenant_id`, `root_execution_id`), so a tree's checkpoints
+-- are found by it (`deleteThread` by the root alone, an erasure by tenant, root or thread). `step` is LangGraph's
+-- `metadata.step` (-2: none, or not a number), written in the same row as the checkpoint, so the newest by `(step, id)`
+-- is one index walk.
+CREATE TABLE IF NOT EXISTS agboss_checkpoints (
+    tenant_id text NOT NULL COLLATE "C",
+    root_execution_id text NOT NULL COLLATE "C",
+    thread_id text NOT NULL COLLATE "C",
+    checkpoint_ns text NOT NULL COLLATE "C",
+    checkpoint_id text NOT NULL COLLATE "C",
+    parent_checkpoint_id text,
+    checkpoint_type text NOT NULL,
+    checkpoint bytea NOT NULL,
+    metadata_type text NOT NULL,
+    metadata bytea NOT NULL,
+    step double precision NOT NULL,
+    CONSTRAINT agboss_checkpoints_pkey PRIMARY KEY (thread_id, checkpoint_ns, checkpoint_id)
+);
+CREATE INDEX IF NOT EXISTS agboss_checkpoints_latest_by_step ON agboss_checkpoints (thread_id, checkpoint_ns, step DESC, checkpoint_id DESC);
+CREATE INDEX IF NOT EXISTS agboss_checkpoints_by_root ON agboss_checkpoints (root_execution_id, tenant_id);
+CREATE INDEX IF NOT EXISTS agboss_checkpoints_by_thread ON agboss_checkpoints (tenant_id, thread_id);
+
+CREATE TABLE IF NOT EXISTS agboss_checkpoint_writes (
+    tenant_id text NOT NULL COLLATE "C",
+    root_execution_id text NOT NULL COLLATE "C",
+    thread_id text NOT NULL COLLATE "C",
+    checkpoint_ns text NOT NULL COLLATE "C",
+    checkpoint_id text NOT NULL COLLATE "C",
+    task_id text NOT NULL COLLATE "C",
+    idx integer NOT NULL,
+    channel text NOT NULL,
+    value_type text NOT NULL,
+    value bytea NOT NULL,
+    CONSTRAINT agboss_checkpoint_writes_pkey PRIMARY KEY (thread_id, checkpoint_ns, checkpoint_id, task_id, idx)
+);
+CREATE INDEX IF NOT EXISTS agboss_checkpoint_writes_by_root ON agboss_checkpoint_writes (root_execution_id, tenant_id);
+CREATE INDEX IF NOT EXISTS agboss_checkpoint_writes_by_thread ON agboss_checkpoint_writes (tenant_id, thread_id);

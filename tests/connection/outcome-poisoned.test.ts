@@ -51,7 +51,7 @@ const settle = async (work: Promise<unknown>): Promise<unknown> =>
   );
 
 /**
- * `PostgresSaver`'s own transaction (`@langchain/langgraph-checkpoint-postgres`, `put`): BEGIN, the
+ * A saver's transaction (`PostgresCheckpointSaver.put`): BEGIN, the
  * write, COMMIT; on a failure ROLLBACK and rethrow what the ROLLBACK threw; release in `finally`.
  * Answers the error it rejects with, and the client it ran on.
  */

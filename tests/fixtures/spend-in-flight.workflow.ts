@@ -14,6 +14,8 @@ import {
   type ActionHandler,
   type InputOf,
   type OutputOf,
+  AllowAmbientEffects,
+  AllowInProcessState,
 } from "@agboss/core";
 import { seconds, usd } from "@agboss/core/units";
 import { DoneDto, JobDto, SummaryDto } from "./dto.js";
@@ -37,6 +39,12 @@ import { atGate, emit } from "./process-log.js";
   input: { job: JobDto },
   output: JobDto,
   deps: [ApplicationContext, ExecutionContext, SpendRecorder],
+})
+@AllowAmbientEffects({
+  reason: "test fixture of the process tests: it logs to stdout and reads the test's environment",
+})
+@AllowInProcessState({
+  reason: "test fixture of the process tests: the gate a test opens is per process",
 })
 export class PayFirstAction implements ActionHandler<PayFirstAction> {
   constructor(
@@ -76,6 +84,9 @@ function paidStep(
   output: JobDto,
   deps: [ApplicationContext, SpendRecorder],
 })
+@AllowAmbientEffects({
+  reason: "test fixture of the process tests: it logs to stdout and reads the test's environment",
+})
 export class PaySecondAction implements ActionHandler<PaySecondAction> {
   constructor(
     private readonly applicationContext: ApplicationContext,
@@ -96,6 +107,9 @@ export class PaySecondAction implements ActionHandler<PaySecondAction> {
   input: { job: JobDto },
   output: JobDto,
   deps: [ApplicationContext, SpendRecorder],
+})
+@AllowAmbientEffects({
+  reason: "test fixture of the process tests: it logs to stdout and reads the test's environment",
 })
 export class PayThirdAction implements ActionHandler<PayThirdAction> {
   constructor(

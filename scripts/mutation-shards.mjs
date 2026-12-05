@@ -178,14 +178,15 @@ export const SHARDS = {
     mutate: ["src/stores/postgres-execution-tree.repository.ts"],
     tests: [CONFORMANCE, "tests/stores/{execution-tree,acceptance-text}.test.ts"],
   },
-  // the checkpoint saver (agbossjs/agboss#1165): the latest checkpoint of a thread by its step,
-  // and the version a branch of one checkpoint gets, which its blobs rely on
+  // the 2-table checkpoint saver (agbossjs/agboss#1165, #1471): the latest checkpoint of a thread by its
+  // stored step, the tree each row carries (tenant, root), the erased-tree check in the write's own
+  // transaction, and the statements of a task's pending writes (regular kept, special replaced)
   checkpoints: {
     timeoutMS: 120_000,
-    mutate: ["src/stores/postgres-checkpoint-saver.ts", "src/stores/checkpoint-root.ts"],
+    mutate: ["src/stores/postgres-checkpoint-saver.ts", "src/stores/checkpoints/*.ts"],
     tests: [
       CONFORMANCE,
-      "tests/stores/{checkpoint-saver,checkpoint-latest-by-step,checkpoint-root,checkpoint-root-recorded,checkpoint-root-config,checkpoint-root-locks}.test.ts",
+      "tests/stores/{checkpoint-saver,checkpoint-saver-statements,checkpoint-latest-by-step,checkpoint-root,checkpoint-root-locks}.test.ts",
     ],
   },
   // the schema: the migrations, their history and its check, the checkpoint tables, the live-lease

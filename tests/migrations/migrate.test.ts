@@ -36,19 +36,12 @@ describe("migratePostgres (AC5)", () => {
 
     expect(first.applied.map((m) => `${String(m.version)}:${m.name}`)).toEqual(PACKAGE_MIGRATIONS);
     expect(first.version).toBe(1);
-    expect(first.checkpointMigrations).toBeGreaterThan(0);
-    expect(first.stepIndex).toBe("built");
-    expect(second).toEqual({
-      ...first,
-      applied: [],
-      checkpointMigrations: 0,
-      stepIndex: "present",
-    });
+    expect(second).toEqual({ ...first, applied: [] });
     expect(await schemaDumpOf(url)).toBe(dumped);
     expect(await historyOf(url)).toEqual(PACKAGE_MIGRATIONS);
   });
 
-  it("creates every store's tables and LangGraph's checkpoint tables in the URL's schema", async () => {
+  it("creates every store's tables, the checkpoint tables among them, in the URL's schema", async () => {
     const url = await freshSchema();
 
     const report = await migratePostgres({ url });
@@ -58,13 +51,18 @@ describe("migratePostgres (AC5)", () => {
       "agboss_a2a_direct_messages",
       "agboss_a2a_messages",
       "agboss_a2a_tasks",
+      "agboss_actor_rewrites",
       "agboss_build_instances",
       "agboss_builds",
+      "agboss_checkpoint_writes",
+      "agboss_checkpoints",
       "agboss_child_execution_queue",
       "agboss_cost_counters",
       "agboss_cost_entries",
       "agboss_cost_entries_pruned",
       "agboss_cost_max_spend",
+      "agboss_erasure_blocks",
+      "agboss_erasure_jobs",
       "agboss_execution_builds",
       "agboss_execution_history",
       "agboss_execution_ids",
@@ -90,10 +88,7 @@ describe("migratePostgres (AC5)", () => {
       "agboss_snapshots",
       "agboss_thread_status_transitions",
       "agboss_threads",
-      "checkpoint_blobs",
-      "checkpoint_migrations",
-      "checkpoint_writes",
-      "checkpoints",
+      "agboss_tree_fences",
     ]);
   });
 
@@ -201,7 +196,6 @@ describe("migratePostgres (AC5)", () => {
       { version: 2, name: "second_release" },
       { version: 3, name: "third_release" },
     ]);
-    expect(report.checkpointMigrations).toBe(0);
   });
 
   it("an aborted signal stops the run before it connects", async () => {

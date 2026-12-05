@@ -46,12 +46,7 @@ export async function checkSchema(check: SchemaCheck): Promise<void> {
   // schema the start waits for live leases to lapse and refuses while one is live; the migration
   // checks again under its lock (a lease taken meanwhile fails it too)
   if (applied > 0 && !allowLiveLeases) await leasesLapsed(check);
-  await migrateWith(
-    { url: check.url, schema: check.schema, allowLiveLeases },
-    check.files,
-    // the pod serves while the index builds (agbossjs/agboss#962)
-    true,
-  );
+  await migrateWith({ url: check.url, schema: check.schema, allowLiveLeases }, check.files);
 }
 
 /** `waitForLeasesToLapse` on a connection of the pool. */

@@ -35,7 +35,6 @@ export {
   type MigratePostgresOptions,
   type MigrationReport,
 } from "./migrations/migrate.js";
-export type { StepIndexResult } from "./migrations/checkpoint-step-index.js";
 export {
   PostgresLedgerMarkMissingError,
   PostgresLiveLeasesError,
@@ -44,12 +43,10 @@ export {
   PostgresSchemaMissingError,
   PostgresSchemaTooNewError,
   PostgresSettingsError,
-  PostgresStepIndexError,
   type ChangedMigration,
   type PostgresLedgerMarkMissingErrorOptions,
   type PostgresLiveLeasesErrorOptions,
   type PostgresSettingsErrorOptions,
-  type PostgresStepIndexErrorOptions,
   type SchemaVersions,
 } from "./errors.js";
 export { PostgresExecutionRecordRepository } from "./stores/postgres-execution-record.repository.js";

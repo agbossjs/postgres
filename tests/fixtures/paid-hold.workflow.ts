@@ -11,6 +11,8 @@ import {
   type ActionHandler,
   type InputOf,
   type OutputOf,
+  AllowAmbientEffects,
+  AllowInProcessState,
 } from "@agboss/core";
 import { seconds, usd } from "@agboss/core/units";
 import { DoneDto, JobDto } from "./dto.js";
@@ -31,6 +33,12 @@ import { atGate, emit } from "./process-log.js";
   input: { job: JobDto },
   output: JobDto,
   deps: [ApplicationContext, ExecutionContext],
+})
+@AllowAmbientEffects({
+  reason: "test fixture of the process tests: it logs to stdout and reads the test's environment",
+})
+@AllowInProcessState({
+  reason: "test fixture of the process tests: the gate a test opens is per process",
 })
 export class WaitAction implements ActionHandler<WaitAction> {
   constructor(
@@ -55,6 +63,9 @@ export class WaitAction implements ActionHandler<WaitAction> {
   input: { job: JobDto },
   output: DoneDto,
   deps: [ApplicationContext, SpendRecorder],
+})
+@AllowAmbientEffects({
+  reason: "test fixture of the process tests: it logs to stdout and reads the test's environment",
 })
 export class PaidAction implements ActionHandler<PaidAction> {
   constructor(
