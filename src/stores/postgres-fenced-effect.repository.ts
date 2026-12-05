@@ -1,4 +1,8 @@
+import { erasingOn } from "./erasure/erase-by-map.js";
+import type { DataMap } from "@agboss/core";
+import { FENCED_EFFECT_DATA_MAP } from "./data-maps/service-maps.js";
 import {
+  EffectErasedError,
   StoreClock,
   FencedEffectRepository,
   IdempotencyRunStatus,
@@ -7,7 +11,12 @@ import {
   type StoreDescriptor,
   type FencedEffectWork,
 } from "@agboss/core";
-import { replayedFromOf, storedKeyFactsOf, type EffectKey } from "@agboss/core/stores";
+import {
+  cancelTreeOf,
+  replayedFromOf,
+  storedKeyFactsOf,
+  type EffectKey,
+} from "@agboss/core/stores";
 import { withAmbientTransaction } from "../connection/ambient.js";
 import type { PoolClient } from "pg";
 import { changesOf, firstRowOf } from "../connection/query.js";
@@ -21,9 +30,20 @@ import { z } from "zod";
 import { assertKeyAtEntry } from "./key-entry.js";
 import { parsedOrUnreadable } from "./unreadable.js";
 
-const ResultRow = z.object({ token: z.number(), result: z.string() });
+const ResultRow = z.object({
+  token: z.number(),
+  result: z.string().nullable(),
+  erased: z.boolean(),
+});
 /** What a business key's row keeps of the key that wrote it, for the core's `replayedFromOf`. */
 const FactsRow = z.object({ fingerprint: z.string().nullable(), origin: z.unknown() });
+
+/** The tree the key's write belongs to, and who owns it: the keys a tombstone selects by (agbossjs/agboss#1471). */
+const keysOf = (key: EffectKey) => [
+  cancelTreeOf(key).rootExecutionId,
+  key.ownerId ?? null,
+  key.threadId ?? null,
+];
 
 /**
  * A business key's row (agbossjs/agboss#508), locked for the transaction first: its key is one for
@@ -37,7 +57,7 @@ export async function storedRowOf(client: PoolClient, key: EffectKey): Promise<u
   if (key.businessKey === undefined)
     return firstRowOf(
       client,
-      `SELECT token, result FROM agboss_fenced_effect_results
+      `SELECT token, result, erased FROM agboss_fenced_effect_results
        WHERE scope_key = $1 AND idempotency_key = $2 AND name = $3`,
       [key.scopeKey, key.idempotencyKey, key.name],
     );
@@ -47,7 +67,7 @@ export async function storedRowOf(client: PoolClient, key: EffectKey): Promise<u
   const read = (businessKey: string) =>
     firstRowOf(
       client,
-      `SELECT token, result, fingerprint, origin FROM agboss_fenced_effect_business_results
+      `SELECT token, result, erased, fingerprint, origin FROM agboss_fenced_effect_business_results
        WHERE tenant_id = $1 AND name = $2 AND business_key = $3`,
       [key.tenantId, key.name, businessKey],
     );
@@ -69,9 +89,14 @@ async function insertRowOf(
     await changesOf(
       client,
       `INSERT INTO agboss_fenced_effect_results
-         (scope_key, idempotency_key, name, token, stored_at, result, expires_at)
-       VALUES ($1, $2, $3, $4, $5, $6, $7)`,
-      [key.scopeKey, key.idempotencyKey, key.name, key.token, now, text, key.expiresAt],
+         (scope_key, idempotency_key, name, token, stored_at, result, expires_at, tenant_id,
+          root_execution_id, owner_id, thread_id)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)`,
+      [
+        ...[key.scopeKey, key.idempotencyKey, key.name, key.token, now, text, key.expiresAt],
+        key.tenantId,
+        ...keysOf(key),
+      ],
     );
     return;
   }
@@ -79,8 +104,9 @@ async function insertRowOf(
   await changesOf(
     client,
     `INSERT INTO agboss_fenced_effect_business_results
-       (tenant_id, name, business_key, token, stored_at, result, fingerprint, origin, expires_at)
-     VALUES ($1, $2, $3, $4, $5, $6, $7, $8::jsonb, $9)`,
+       (tenant_id, name, business_key, token, stored_at, result, fingerprint, origin, expires_at,
+        root_execution_id, owner_id, thread_id)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8::jsonb, $9, $10, $11, $12)`,
     [
       key.tenantId,
       key.name,
@@ -91,13 +117,16 @@ async function insertRowOf(
       fingerprint ?? null,
       origin === undefined ? null : escapedJsonOf(origin),
       key.expiresAt,
+      ...keysOf(key),
     ],
   );
 }
 
 /** The replay of a stored row: its result, its token, the step it names (a business key's). */
 function replayOf<TResult>(key: EffectKey, row: unknown): IdempotencyRunOutcome<TResult> {
-  const { token, result } = ResultRow.parse(row);
+  const { token, result, erased } = ResultRow.parse(row);
+  // an erased key (agbossjs/agboss#1471) keeps its mark and no payload: refused before anything is compared
+  if (erased || result === null) throw new EffectErasedError();
   const facts = key.businessKey === undefined ? undefined : FactsRow.parse(row);
   const replayedFrom =
     facts === undefined
@@ -130,8 +159,14 @@ function replayOf<TResult>(key: EffectKey, row: unknown): IdempotencyRunOutcome<
  * `await` its statements and a pool of one never deadlocks. Listed with
  * `PostgresExecutionLeaseRepository`, whose leases it reads.
  */
-@Injectable({ deps: [PostgresConnection, StoreClock] })
+@Injectable({ deps: [PostgresConnection, StoreClock], effect: "writes-db" })
 export class PostgresFencedEffectRepository extends FencedEffectRepository {
+  /** What the store keeps of a person (agbossjs/agboss#1470, ADR-0037). */
+  static readonly dataMap: DataMap = FENCED_EFFECT_DATA_MAP;
+
+  /** Executes the data map's erasure for the scope (agbossjs/agboss#1471, ADR-0037). */
+  readonly eraseData = erasingOn(() => this.connection.pool, FENCED_EFFECT_DATA_MAP);
+
   /** One transactional backend with the other PostgreSQL stores (agbossjs/agboss#526). */
   static override readonly store: StoreDescriptor = { backend: "postgres" };
 

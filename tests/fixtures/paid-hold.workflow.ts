@@ -12,7 +12,7 @@ import {
   type InputOf,
   type OutputOf,
 } from "@agboss/core";
-import { usd } from "@agboss/core/units";
+import { seconds, usd } from "@agboss/core/units";
 import { DoneDto, JobDto } from "./dto.js";
 import { atGate, emit } from "./process-log.js";
 
@@ -23,6 +23,9 @@ import { atGate, emit } from "./process-log.js";
  */
 
 @Action({
+  timeout: seconds(3600),
+  effect: "at-least-once",
+  reason: "a test fixture: a repeat of its step is harmless",
   name: "wait-action",
   description: "Waits at its process's gate",
   input: { job: JobDto },
@@ -44,6 +47,9 @@ export class WaitAction implements ActionHandler<WaitAction> {
 }
 
 @Action({
+  timeout: seconds(3600),
+  effect: "at-least-once",
+  reason: "a test fixture: a repeat of its step is harmless",
   name: "paid-action",
   description: "Pays a service $1 for the job",
   input: { job: JobDto },

@@ -1,3 +1,4 @@
+import { seconds } from "@agboss/core/units";
 import {
   Action,
   ApplicationContext,
@@ -28,6 +29,9 @@ const whereOf = (applicationContext: ApplicationContext, executionContext: Execu
 });
 
 @Action({
+  timeout: seconds(3600),
+  effect: "at-least-once",
+  reason: "a test fixture: a repeat of its step is harmless",
   name: "prepare-action",
   description: "Prepares the job",
   input: { job: JobDto },
@@ -48,6 +52,9 @@ export class PrepareAction implements ActionHandler<PrepareAction> {
 }
 
 @Action({
+  timeout: seconds(3600),
+  effect: "at-least-once",
+  reason: "a test fixture: a repeat of its step is harmless",
   name: "hold-action",
   description: "Holds the job until its process's gate opens",
   input: { job: JobDto },

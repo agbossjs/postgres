@@ -87,3 +87,24 @@ export interface AsRead {
 
 /** What a compare-and-set changes, given the store's time the fence decided by. */
 export type ChangeAt = (now: Date) => Change;
+
+export const SAVE = `INSERT INTO agboss_outbound_calls (scope_key, idempotency_key, name, tenant_id,
+    root_execution_id, business_key, status, attempt, attempt_owner, expires_at, record,
+    owner_id, thread_id)
+  VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, NULL, $10::jsonb, $11, $12)
+  ON CONFLICT DO NOTHING`;
+
+/** A record's last ending gone (`result`, `failure`, `endedAt`), the change's fields over it. */
+export const CHANGED_RECORD = "(record - 'result' - 'failure' - 'endedAt') || $1::jsonb";
+
+/** The parameters of `SAVE`: the key, the root, the record's status and attempt, the record and the keys an erasure selects by. */
+export const saveValuesOf = (
+  key: EffectKey,
+  record: OutboundCallRecord,
+  rootExecutionId: string,
+): readonly unknown[] => [
+  ...[key.scopeKey, escapedText(key.idempotencyKey), key.name, key.tenantId, rootExecutionId],
+  key.businessKey === undefined ? null : escapedText(key.businessKey),
+  ...[record.status, record.attempt, escapedText(record.attemptOwner), storedJsonOf(record)],
+  ...[key.ownerId ?? null, key.threadId ?? null],
+];

@@ -119,3 +119,27 @@ export async function claimedWithKeys(
     await changesOf(client, KEYED_FENCE, [tenantId, root, ownerId ?? null, threadId ?? null]);
   return claimed === 1;
 }
+
+/**
+ * A start with these keys refused while an unfinished erasure blocks them (agbossjs/agboss#1471, D25): the write that records
+ * a tenant's mesh request or a direct A2A message or task checks it in its own transaction, under the tenant's shared
+ * erasure lock, so an erasure opening either waits for the write or is read by it.
+ */
+export async function assertNotBlocked(
+  client: PoolClient,
+  start: {
+    readonly tenantId: string;
+    readonly ownerId?: string | undefined;
+    readonly threadId?: string | undefined;
+  },
+): Promise<void> {
+  await lockedForClaim(client, start.tenantId);
+  if (
+    await isBlocked(client, {
+      tenantId: start.tenantId,
+      ownerId: start.ownerId,
+      threadId: start.threadId,
+    })
+  )
+    throw new ErasureInProgressError();
+}

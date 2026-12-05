@@ -1,3 +1,5 @@
+import type { DataMap } from "@agboss/core";
+import { EXECUTION_AUDIT_LOG_DATA_MAP } from "./data-maps/record-maps.js";
 import { inLongTransaction } from "../connection/transaction.js";
 import {
   ExecutionAuditLogRepository,
@@ -22,8 +24,11 @@ import { escapedJsonOf } from "./nul-escape.js";
  */
 const TreeRow = z.object({ tenant_id: z.string(), root_execution_id: z.string() });
 
-@Injectable({ deps: [PostgresConnection] })
+@Injectable({ deps: [PostgresConnection], effect: "writes-db" })
 export class PostgresExecutionAuditLogRepository extends ExecutionAuditLogRepository {
+  /** What the store keeps of a person (agbossjs/agboss#1470, ADR-0037). */
+  static readonly dataMap: DataMap = EXECUTION_AUDIT_LOG_DATA_MAP;
+
   constructor(private readonly connection: PostgresConnection) {
     super();
   }

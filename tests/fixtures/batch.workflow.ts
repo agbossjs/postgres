@@ -1,3 +1,4 @@
+import { seconds } from "@agboss/core/units";
 import {
   Action,
   ApplicationContext,
@@ -25,6 +26,9 @@ import { atGate, emit } from "./process-log.js";
  */
 
 @Action({
+  timeout: seconds(3600),
+  effect: "at-least-once",
+  reason: "a test fixture: a repeat of its step is harmless",
   name: "item-action",
   description: "Does one job and says where",
   input: { job: JobDto },
@@ -67,6 +71,9 @@ export class ItemWorkflow {}
 export class BatchWorkflowStart {}
 
 @Action({
+  timeout: seconds(3600),
+  effect: "at-least-once",
+  reason: "a test fixture: a repeat of its step is harmless",
   name: "batch-summary-action",
   description: "Sums the jobs done up",
   input: { results: listOf(DoneDto) },

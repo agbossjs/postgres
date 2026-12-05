@@ -1,3 +1,7 @@
+import { assertNotBlocked } from "./erasure/erasure-claim.js";
+import { erasingOn } from "./erasure/erase-by-map.js";
+import type { DataMap } from "@agboss/core";
+import { A2A_TASK_DATA_MAP } from "./data-maps/service-maps.js";
 import {
   A2ATaskRepository,
   A2ATaskSaveStatus,
@@ -50,8 +54,14 @@ import { escapedJsonOf } from "./nul-escape.js";
  *
  * Listed in `@Application({ providers })` with `postgresUrl`.
  */
-@Injectable({ deps: [PostgresConnection] })
+@Injectable({ deps: [PostgresConnection], effect: "writes-db" })
 export class PostgresA2ATaskRepository extends A2ATaskRepository {
+  /** What the store keeps of a person (agbossjs/agboss#1470, ADR-0037). */
+  static readonly dataMap: DataMap = A2A_TASK_DATA_MAP;
+
+  /** Executes the data map's erasure for the scope (agbossjs/agboss#1471, ADR-0037). */
+  readonly eraseData = erasingOn(() => this.connection.pool, A2A_TASK_DATA_MAP);
+
   static override readonly store: StoreDescriptor = { backend: "postgres" };
 
   constructor(private readonly connection: PostgresConnection) {
@@ -64,6 +74,11 @@ export class PostgresA2ATaskRepository extends A2ATaskRepository {
 
   saveIfAbsent(task: NewA2ATask): Promise<A2ATaskSave> {
     return inPoolTransaction(this.connection.pool, async (client): Promise<A2ATaskSave> => {
+      await assertNotBlocked(client, {
+        tenantId: task.tenantId,
+        ownerId: task.ownerId,
+        threadId: task.contextId,
+      });
       const message: A2AMessageRecord = {
         endpoint: task.endpoint,
         tenantId: task.tenantId,

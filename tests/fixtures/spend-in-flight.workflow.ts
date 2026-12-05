@@ -15,7 +15,7 @@ import {
   type InputOf,
   type OutputOf,
 } from "@agboss/core";
-import { usd } from "@agboss/core/units";
+import { seconds, usd } from "@agboss/core/units";
 import { DoneDto, JobDto, SummaryDto } from "./dto.js";
 import { atGate, emit } from "./process-log.js";
 
@@ -29,6 +29,9 @@ import { atGate, emit } from "./process-log.js";
  */
 
 @Action({
+  timeout: seconds(3600),
+  effect: "at-least-once",
+  reason: "a test fixture: a repeat of its step is harmless",
   name: "pay-first-action",
   description: "Pays $0.60 for the job, then waits at its process's gate",
   input: { job: JobDto },
@@ -64,6 +67,9 @@ function paidStep(
 }
 
 @Action({
+  timeout: seconds(3600),
+  effect: "at-least-once",
+  reason: "a test fixture: a repeat of its step is harmless",
   name: "pay-second-action",
   description: "Pays $0.30 for the job",
   input: { job: JobDto },
@@ -82,6 +88,9 @@ export class PaySecondAction implements ActionHandler<PaySecondAction> {
 }
 
 @Action({
+  timeout: seconds(3600),
+  effect: "at-least-once",
+  reason: "a test fixture: a repeat of its step is harmless",
   name: "pay-third-action",
   description: "Pays $0.30 for the job",
   input: { job: JobDto },
@@ -100,6 +109,9 @@ export class PayThirdAction implements ActionHandler<PayThirdAction> {
 }
 
 @Action({
+  timeout: seconds(3600),
+  effect: "at-least-once",
+  reason: "a test fixture: a repeat of its step is harmless",
   name: "pay-done-action",
   description: "The job is paid",
   input: { job: JobDto },
@@ -140,6 +152,9 @@ export class PayItemWorkflow {}
 export class PayItemsWorkflowStart {}
 
 @Action({
+  timeout: seconds(3600),
+  effect: "at-least-once",
+  reason: "a test fixture: a repeat of its step is harmless",
   name: "pay-items-summary-action",
   description: "Sums the jobs paid up",
   input: { results: listOf(DoneDto) },

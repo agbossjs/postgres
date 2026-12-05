@@ -238,6 +238,12 @@ export const NON_SHARDED_SRC = new Set([
   "src/stores/postgres-execution-audit-log.repository.ts",
   "src/stores/audit-log/audit-event-rows.ts",
   "src/stores/history/history-rows.ts",
+  // the data maps: declarations of what each column holds, read by the data map contract against the real schema (no behaviour)
+  "src/stores/data-maps/builders.ts",
+  "src/stores/data-maps/lease-maps.ts",
+  "src/stores/data-maps/pause-maps.ts",
+  "src/stores/data-maps/record-maps.ts",
+  "src/stores/data-maps/service-maps.ts",
 ]);
 
 /** The shard `MUTATION_SHARD` names (default `fencing`); a name of none fails. */

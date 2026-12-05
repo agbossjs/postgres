@@ -1,3 +1,6 @@
+import { erasingOn } from "./erasure/erase-by-map.js";
+import type { DataMap } from "@agboss/core";
+import { EXECUTION_LEASE_DATA_MAP } from "./data-maps/lease-maps.js";
 import {
   ApplicationContext,
   Injectable,
@@ -179,8 +182,14 @@ const TakenRow = z
  * the time the lease has left. Listed in `@Application({ providers })` with `PostgresConnection`'s
  * `postgresUrl`; a lost connection rejects the call, and the core's holder hands the tree over.
  */
-@Injectable({ deps: [PostgresConnection, StoreClock, ApplicationContext] })
+@Injectable({ deps: [PostgresConnection, StoreClock, ApplicationContext], effect: "writes-db" })
 export class PostgresExecutionLeaseRepository extends PostgresErasureLeases {
+  /** What the store keeps of a person (agbossjs/agboss#1470, ADR-0037). */
+  static readonly dataMap: DataMap = EXECUTION_LEASE_DATA_MAP;
+
+  /** Executes the data map's erasure for the scope (agbossjs/agboss#1471, ADR-0037). */
+  readonly eraseData = erasingOn(() => this.connection.pool, EXECUTION_LEASE_DATA_MAP);
+
   /** One transactional backend with the other PostgreSQL stores (agbossjs/agboss#526). */
   static override readonly store: StoreDescriptor = { backend: "postgres" };
   constructor(

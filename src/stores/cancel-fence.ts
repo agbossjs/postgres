@@ -114,3 +114,20 @@ async function isStale(
   if (key.leaseExecutionId === tree.rootExecutionId) return key.token <= fenced;
   return fenced >= (await rootTokenOf(client, tree));
 }
+
+const ERASED = `SELECT erased_at IS NOT NULL AS is_erased FROM agboss_tree_fences
+  WHERE tenant_id = $1 AND root_execution_id = $2 ${SHARE_LOCK}`;
+
+const ErasedRow = z.object({ is_erased: z.boolean() });
+
+/**
+ * The erasure fence alone, for a write that stores a payload but is no new send (an outbound call's result or failure,
+ * agbossjs/agboss#1471, D25): the tree's fence row is seeded, then read `FOR SHARE`, in the write's own transaction, so a
+ * phase 2 that marks the tree erased either waits for the write or is read by it; an erased tree refuses the write.
+ */
+export async function checkNotErased(client: PoolClient, key: EffectKey): Promise<void> {
+  const tree = cancelTreeOf(key);
+  await seedFence(client, tree);
+  const row = await firstRowOf(client, ERASED, [tree.tenantId, tree.rootExecutionId]);
+  if (row !== undefined && ErasedRow.parse(row).is_erased) throw erasedFencedOf(key);
+}

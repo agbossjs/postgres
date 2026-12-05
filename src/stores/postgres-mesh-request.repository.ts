@@ -1,4 +1,9 @@
-import { inLongTransaction } from "../connection/transaction.js";
+import type { PoolClient } from "pg";
+import { assertNotBlocked } from "./erasure/erasure-claim.js";
+import { erasingOn } from "./erasure/erase-by-map.js";
+import type { DataMap } from "@agboss/core";
+import { MESH_REQUEST_DATA_MAP } from "./data-maps/service-maps.js";
+import { inLongTransaction, inPoolTransaction } from "../connection/transaction.js";
 import {
   Injectable,
   MeshRequestRepository,
@@ -49,8 +54,14 @@ const keyOf = (key: MeshRequestKey): readonly [string, string, string] => [
  * statement runs alone at `READ COMMITTED`; no other locking. Listed in
  * `@Application({ providers })` with `postgresUrl`.
  */
-@Injectable({ deps: [PostgresConnection] })
+@Injectable({ deps: [PostgresConnection], effect: "writes-db" })
 export class PostgresMeshRequestRepository extends MeshRequestRepository {
+  /** What the store keeps of a person (agbossjs/agboss#1470, ADR-0037). */
+  static readonly dataMap: DataMap = MESH_REQUEST_DATA_MAP;
+
+  /** Executes the data map's erasure for the scope (agbossjs/agboss#1471, ADR-0037). */
+  readonly eraseData = erasingOn(() => this.connection.pool, MESH_REQUEST_DATA_MAP);
+
   constructor(private readonly connection: PostgresConnection) {
     super();
   }
@@ -59,9 +70,17 @@ export class PostgresMeshRequestRepository extends MeshRequestRepository {
     return this.connection.ping();
   }
 
-  async saveIfAbsent(record: MeshRequestRecord): Promise<boolean> {
+  saveIfAbsent(record: MeshRequestRecord): Promise<boolean> {
+    // the tenant's erasure block is read in the write's own transaction (agbossjs/agboss#1471, D25)
+    return inPoolTransaction(this.connection.pool, async (client) => {
+      await assertNotBlocked(client, { tenantId: record.tenantId });
+      return this.#saved(client, record);
+    });
+  }
+
+  async #saved(client: PoolClient, record: MeshRequestRecord): Promise<boolean> {
     const saved = await changesOf(
-      this.connection.pool,
+      client,
       `INSERT INTO agboss_mesh_requests AS request (tenant_id, peer, idempotency_key, tool,
          request_hash, attempt_id, created_at, expires_at, locked_until, response)
        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10::jsonb)

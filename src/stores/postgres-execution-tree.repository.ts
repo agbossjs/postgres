@@ -1,3 +1,6 @@
+import { erasingOn } from "./erasure/erase-by-map.js";
+import type { DataMap } from "@agboss/core";
+import { EXECUTION_TREE_DATA_MAP } from "./data-maps/record-maps.js";
 import {
   ExecutionTreeRepository,
   Injectable,
@@ -29,8 +32,14 @@ const ValueRow = z.object({ value: z.unknown() });
  * instances saving one key exactly one gets `true` (the other's insert waits for the first's
  * row, then does nothing). Listed in `@Application({ providers })` with `postgresUrl`.
  */
-@Injectable({ deps: [PostgresConnection] })
+@Injectable({ deps: [PostgresConnection], effect: "writes-db" })
 export class PostgresExecutionTreeRepository extends ExecutionTreeRepository {
+  /** What the store keeps of a person (agbossjs/agboss#1470, ADR-0037). */
+  static readonly dataMap: DataMap = EXECUTION_TREE_DATA_MAP;
+
+  /** Executes the data map's erasure for the scope (agbossjs/agboss#1471, ADR-0037). */
+  readonly eraseData = erasingOn(() => this.connection.pool, EXECUTION_TREE_DATA_MAP);
+
   constructor(private readonly connection: PostgresConnection) {
     super();
   }

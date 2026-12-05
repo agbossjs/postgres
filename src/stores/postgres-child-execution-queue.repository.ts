@@ -1,3 +1,6 @@
+import { erasingOn } from "./erasure/erase-by-map.js";
+import type { DataMap } from "@agboss/core";
+import { CHILD_EXECUTION_QUEUE_DATA_MAP } from "./data-maps/service-maps.js";
 import {
   ApplicationContext,
   ChildExecutionQueueRepository,
@@ -35,8 +38,14 @@ import {
  * nothing is queued; behind a transaction-mode pooler (PgBouncer) notifications do not arrive, and
  * the children are claimed at the sweep. Listed in `@Application({ providers })` with `postgresUrl`.
  */
-@Injectable({ deps: [PostgresConnection, Clock, ApplicationContext, Logger] })
+@Injectable({ deps: [PostgresConnection, Clock, ApplicationContext, Logger], effect: "writes-db" })
 export class PostgresChildExecutionQueueRepository extends ChildExecutionQueueRepository {
+  /** What the store keeps of a person (agbossjs/agboss#1470, ADR-0037). */
+  static readonly dataMap: DataMap = CHILD_EXECUTION_QUEUE_DATA_MAP;
+
+  /** Executes the data map's erasure for the scope (agbossjs/agboss#1471, ADR-0037). */
+  readonly eraseData = erasingOn(() => this.connection.pool, CHILD_EXECUTION_QUEUE_DATA_MAP);
+
   constructor(
     private readonly connection: PostgresConnection,
     private readonly clock: Clock,

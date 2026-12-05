@@ -1,3 +1,6 @@
+import { erasingOn } from "./erasure/erase-by-map.js";
+import type { DataMap } from "@agboss/core";
+import { EXECUTION_HISTORY_DATA_MAP } from "./data-maps/record-maps.js";
 import {
   ExecutionHistoryRepository,
   Injectable,
@@ -54,8 +57,14 @@ const COMPACTION_BATCH = 200;
  * transaction that read it, so feedback is never lost to a save or a compaction, in either order of
  * each race. Every statement runs at `READ COMMITTED`. Listed in `@Application({ providers })`.
  */
-@Injectable({ deps: [PostgresConnection] })
+@Injectable({ deps: [PostgresConnection], effect: "writes-db" })
 export class PostgresExecutionHistoryRepository extends ExecutionHistoryRepository {
+  /** What the store keeps of a person (agbossjs/agboss#1470, ADR-0037). */
+  static readonly dataMap: DataMap = EXECUTION_HISTORY_DATA_MAP;
+
+  /** Executes the data map's erasure for the scope (agbossjs/agboss#1471, ADR-0037). */
+  readonly eraseData = erasingOn(() => this.connection.pool, EXECUTION_HISTORY_DATA_MAP);
+
   constructor(private readonly connection: PostgresConnection) {
     super();
   }

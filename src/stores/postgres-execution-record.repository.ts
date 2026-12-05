@@ -1,3 +1,6 @@
+import { erasingOn } from "./erasure/erase-by-map.js";
+import type { DataMap } from "@agboss/core";
+import { EXECUTION_RECORD_DATA_MAP } from "./data-maps/record-maps.js";
 import {
   ApplicationContext,
   Clock,
@@ -46,8 +49,17 @@ const MINTED_THREAD_TRIES = 100;
  * `@Application({ providers })` with `postgresUrl`; subclassed through public tokens only:
  * `deps: [PostgresConnection, Clock, ApplicationContext, IdGenerator]`.
  */
-@Injectable({ deps: [PostgresConnection, Clock, ApplicationContext, IdGenerator] })
+@Injectable({
+  deps: [PostgresConnection, Clock, ApplicationContext, IdGenerator],
+  effect: "writes-db",
+})
 export class PostgresExecutionRecordRepository extends ExecutionRecordRepository {
+  /** What the store keeps of a person (agbossjs/agboss#1470, ADR-0037). */
+  static readonly dataMap: DataMap = EXECUTION_RECORD_DATA_MAP;
+
+  /** Executes the data map's erasure for the scope (agbossjs/agboss#1471, ADR-0037). */
+  readonly eraseData = erasingOn(() => this.connection.pool, EXECUTION_RECORD_DATA_MAP);
+
   constructor(
     private readonly connection: PostgresConnection,
     private readonly clock: Clock,

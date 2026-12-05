@@ -1,0 +1,114 @@
+import {
+  DataKind,
+  ErasureAction,
+  ErasureKind,
+  type DataMap,
+  type DataMapCollection,
+  type ErasureScope,
+  type ErasureTarget,
+  type StoreErasure,
+} from "@agboss/core";
+import { changesOf, type Queryable } from "../../connection/query.js";
+import { inLongTransaction } from "../../connection/transaction.js";
+import type pg from "pg";
+import { CHILDREN, reachOf, wheresOf, type Reach } from "./erase-select.js";
+
+/**
+ * A store's erasure on PostgreSQL (agbossjs/agboss#1471, ADR-0037), driven by its own data map: each collection is selected
+ * by every key the scope reaches and treated as its `ErasureAction` says — rows deleted, payload columns nulled and
+ * `erased` raised for a tombstone, free-text columns nulled for a clear. The trees and threads of an owner or a thread are
+ * read once, first, from the tree-fence rows (which an erasure keeps: a crashed erasure finds the same rows again) and
+ * the records' thread owners. One transaction; rows that hang on others go first (a child before its parent, the records
+ * before their thread) so no foreign key is met.
+ */
+
+/**
+ * What a payload tombstone sets: the key, the mark and the row stay, every payload goes and `erased` is raised, so a replay of
+ * the key is refused (`EffectErasedError`) before anything is compared. An outbound call's record is one JSON object whose
+ * other fields (status, attempt, owner) are what its readers and the double-charge protection need: its request, result and
+ * failure text are cleared in it.
+ */
+const TOMBSTONES: Readonly<Record<string, string>> = {
+  agboss_fenced_effect_results: "result = NULL, erased = true",
+  agboss_fenced_effect_business_results: "result = NULL, origin = NULL, erased = true",
+  agboss_outbound_calls: `erased = true, record = CASE WHEN record ? 'failure'
+    THEN jsonb_set(jsonb_set(record - 'result', '{request}', '""'), '{failure,message}', '""')
+    ELSE jsonb_set(record - 'result', '{request}', '""') END`,
+};
+
+/** Collections of a tenant that an owner's or a thread's erasure leaves alone without saying it cannot select them. */
+const TENANT_WIDE: ReadonlySet<string> = new Set(["agboss_actor_rewrites"]);
+
+const payloadsOf = (collection: DataMapCollection): readonly string[] =>
+  Object.entries(collection.columns).flatMap(([name, kind]) =>
+    kind === DataKind.Payload ? [name] : [],
+  );
+
+/** The assignments of an update: a tombstone's own, else every payload column nulled. */
+const setOf = (name: string, collection: DataMapCollection): string =>
+  collection.erasure === ErasureAction.PayloadTombstone
+    ? (TOMBSTONES[name] ?? "erased = true")
+    : payloadsOf(collection)
+        .map((column) => `${column} = NULL`)
+        .join(", ");
+
+/** The rows a tombstone has not touched yet: counted once, and never rewritten. */
+const untouched = (collection: DataMapCollection): string =>
+  collection.erasure === ErasureAction.PayloadTombstone ? " AND NOT erased" : "";
+
+/** Applies one collection's action to the rows `where` selects; the number of rows it touched. */
+function applied(
+  database: Queryable,
+  action: { readonly name: string; readonly collection: DataMapCollection },
+  where: { readonly sql: string; readonly values: readonly unknown[] },
+): Promise<number> {
+  const { name, collection } = action;
+  const sql =
+    collection.erasure === ErasureAction.Delete
+      ? `DELETE FROM ${name} WHERE ${where.sql}`
+      : `UPDATE ${name} SET ${setOf(name, collection)} WHERE ${where.sql}${untouched(collection)}`;
+  return changesOf(database, sql, where.values);
+}
+
+/** The rank a collection is erased in: the rows that hang on others first, the thread last. */
+const rankOf = (name: string): number => (name in CHILDREN ? 0 : name === "agboss_threads" ? 2 : 1);
+
+/** Executes the map's actions for the scope in the caller's transaction. */
+export async function erasedByMap(
+  database: Queryable,
+  map: DataMap,
+  scope: ErasureScope,
+): Promise<StoreErasure> {
+  const erased: Record<string, number> = {};
+  const tombstoned: Record<string, number> = {};
+  const cleared: Record<string, number> = {};
+  const notSelected: string[] = [];
+  const reach: Reach | undefined =
+    scope.kind === ErasureKind.Tenant ? undefined : await reachOf(database, scope);
+  const ordered = Object.entries(map.collections).sort(([a], [b]) => rankOf(a) - rankOf(b));
+  for (const [name, collection] of ordered) {
+    if (collection.erasure === ErasureAction.Keep) continue;
+    if (TENANT_WIDE.has(name) && scope.kind !== ErasureKind.Tenant) continue;
+    const wheres = wheresOf(name, map, scope, reach);
+    if (wheres === undefined) {
+      notSelected.push(name);
+      continue;
+    }
+    let count = 0;
+    for (const where of wheres) count += await applied(database, { name, collection }, where);
+    const into =
+      collection.erasure === ErasureAction.Delete
+        ? erased
+        : collection.erasure === ErasureAction.PayloadTombstone
+          ? tombstoned
+          : cleared;
+    into[name] = count;
+  }
+  return { erased, tombstoned, cleared, notSelected };
+}
+
+/** A store's `eraseData` over its connection's pool: the map's actions for the target's scope, in one transaction. */
+export const erasingOn =
+  (pool: () => pg.Pool, map: DataMap) =>
+  (target: ErasureTarget): Promise<StoreErasure> =>
+    inLongTransaction(pool(), (client) => erasedByMap(client, map, target.scope));

@@ -195,6 +195,8 @@ CREATE TABLE IF NOT EXISTS agboss_execution_history (
     anomaly_count integer DEFAULT 0 NOT NULL,
     payload_compacted boolean DEFAULT false NOT NULL,
     record jsonb NOT NULL,
+    -- the raw actor ids the row names (agbossjs/agboss#1471, decision 118), written with the row; GIN-indexed
+    actor_ids text[] DEFAULT '{}' NOT NULL,
     CONSTRAINT agboss_execution_history_pkey PRIMARY KEY (tenant_id, execution_id),
     CONSTRAINT agboss_execution_history_counts_check CHECK ((feedback_count >= 0 AND anomaly_count >= 0))
 );
@@ -327,6 +329,8 @@ CREATE TABLE IF NOT EXISTS agboss_thread_status_transitions (
     actor text,
     lease_token integer,
     at timestamp with time zone NOT NULL,
+    -- the raw actor ids the row names (agbossjs/agboss#1471, decision 118), written with the row; GIN-indexed
+    actor_ids text[] DEFAULT '{}' NOT NULL,
     CONSTRAINT agboss_thread_status_transitions_pkey PRIMARY KEY (tenant_id, thread_id, seq)
 );
 
@@ -344,12 +348,21 @@ CREATE TABLE IF NOT EXISTS agboss_fenced_effect_business_results (
     business_key text NOT NULL,
     token integer NOT NULL,
     stored_at timestamp with time zone NOT NULL,
-    result text NOT NULL,
+    result text,
     fingerprint text,
     origin jsonb,
     expires_at timestamp with time zone,
+    -- the keys an erasure selects by (agbossjs/agboss#1471), written with the row; a tombstone keeps the key and the mark,
+    -- nulls the payload and raises erased, so a replay is refused (EffectErasedError) before anything is compared
+    root_execution_id text,
+    owner_id text,
+    thread_id text,
+    erased boolean DEFAULT false NOT NULL,
     CONSTRAINT agboss_fenced_effect_business_results_pkey PRIMARY KEY (tenant_id, name, business_key)
 );
+CREATE INDEX IF NOT EXISTS agboss_fenced_effect_business_results_by_root ON agboss_fenced_effect_business_results (tenant_id, root_execution_id) WHERE (root_execution_id IS NOT NULL);
+CREATE INDEX IF NOT EXISTS agboss_fenced_effect_business_results_by_owner ON agboss_fenced_effect_business_results (tenant_id, owner_id) WHERE (owner_id IS NOT NULL);
+CREATE INDEX IF NOT EXISTS agboss_fenced_effect_business_results_by_thread ON agboss_fenced_effect_business_results (tenant_id, thread_id) WHERE (thread_id IS NOT NULL);
 CREATE INDEX IF NOT EXISTS agboss_fenced_effect_business_results_by_expiry ON agboss_fenced_effect_business_results (expires_at) WHERE (expires_at IS NOT NULL);
 
 CREATE TABLE IF NOT EXISTS agboss_fenced_effect_marks (
@@ -367,10 +380,18 @@ CREATE TABLE IF NOT EXISTS agboss_fenced_effect_results (
     name text NOT NULL,
     token integer NOT NULL,
     stored_at timestamp with time zone NOT NULL,
-    result text NOT NULL,
+    result text,
     expires_at timestamp with time zone,
+    tenant_id text,
+    root_execution_id text,
+    owner_id text,
+    thread_id text,
+    erased boolean DEFAULT false NOT NULL,
     CONSTRAINT agboss_fenced_effect_results_pkey PRIMARY KEY (scope_key, idempotency_key, name)
 );
+CREATE INDEX IF NOT EXISTS agboss_fenced_effect_results_by_root ON agboss_fenced_effect_results (tenant_id, root_execution_id) WHERE (tenant_id IS NOT NULL);
+CREATE INDEX IF NOT EXISTS agboss_fenced_effect_results_by_owner ON agboss_fenced_effect_results (tenant_id, owner_id) WHERE (owner_id IS NOT NULL);
+CREATE INDEX IF NOT EXISTS agboss_fenced_effect_results_by_thread ON agboss_fenced_effect_results (tenant_id, thread_id) WHERE (thread_id IS NOT NULL);
 CREATE INDEX IF NOT EXISTS agboss_fenced_effect_results_by_expiry ON agboss_fenced_effect_results (expires_at) WHERE (expires_at IS NOT NULL);
 
 CREATE TABLE IF NOT EXISTS agboss_mesh_requests (
@@ -401,6 +422,11 @@ CREATE TABLE IF NOT EXISTS agboss_outbound_calls (
     attempt_owner text NOT NULL,
     expires_at timestamp with time zone,
     record jsonb NOT NULL,
+    -- the keys an erasure selects by (agbossjs/agboss#1471); a tombstone keeps the key and the mark, clears the request,
+    -- result and failure text in the record and raises erased: a replay is refused (EffectErasedError)
+    owner_id text,
+    thread_id text,
+    erased boolean DEFAULT false NOT NULL,
     CONSTRAINT agboss_outbound_calls_pkey PRIMARY KEY (id)
 );
 CREATE UNIQUE INDEX IF NOT EXISTS agboss_outbound_calls_by_business_key ON agboss_outbound_calls (tenant_id, name, business_key) WHERE (business_key IS NOT NULL);
@@ -408,6 +434,8 @@ CREATE INDEX IF NOT EXISTS agboss_outbound_calls_by_expiry ON agboss_outbound_ca
 CREATE INDEX IF NOT EXISTS agboss_outbound_calls_by_status ON agboss_outbound_calls (tenant_id, status, id);
 CREATE UNIQUE INDEX IF NOT EXISTS agboss_outbound_calls_by_step ON agboss_outbound_calls (scope_key, idempotency_key, name) WHERE (business_key IS NULL);
 CREATE INDEX IF NOT EXISTS agboss_outbound_calls_by_tree ON agboss_outbound_calls (tenant_id, root_execution_id, id);
+CREATE INDEX IF NOT EXISTS agboss_outbound_calls_by_owner ON agboss_outbound_calls (tenant_id, owner_id) WHERE (owner_id IS NOT NULL);
+CREATE INDEX IF NOT EXISTS agboss_outbound_calls_by_thread ON agboss_outbound_calls (tenant_id, thread_id) WHERE (thread_id IS NOT NULL);
 
 CREATE TABLE IF NOT EXISTS agboss_pause_answers (
     seq bigserial,
@@ -416,6 +444,8 @@ CREATE TABLE IF NOT EXISTS agboss_pause_answers (
     step_key text NOT NULL,
     asked_at text NOT NULL,
     record text NOT NULL,
+    -- the raw actor ids the row names (agbossjs/agboss#1471, decision 118), written with the row; GIN-indexed
+    actor_ids text[] DEFAULT '{}' NOT NULL,
     CONSTRAINT agboss_pause_answers_pkey PRIMARY KEY (tenant_id, root_execution_id, step_key),
     CONSTRAINT agboss_pause_answers_seq_key UNIQUE (seq)
 );
@@ -434,6 +464,8 @@ CREATE TABLE IF NOT EXISTS agboss_pause_notices (
     problem text,
     claim_token text,
     claimed_until timestamp with time zone,
+    -- the raw actor ids the row names (agbossjs/agboss#1471, decision 118), written with the row; GIN-indexed
+    actor_ids text[] DEFAULT '{}' NOT NULL,
     CONSTRAINT agboss_pause_notices_pkey PRIMARY KEY (tenant_id, pause_id, recipient)
 );
 CREATE INDEX IF NOT EXISTS agboss_pause_notices_due ON agboss_pause_notices (next_attempt_at) WHERE (NOT is_dead);
@@ -447,6 +479,8 @@ CREATE TABLE IF NOT EXISTS agboss_paused_executions (
     workflow_version text NOT NULL,
     config_hash text NOT NULL,
     paused_at timestamp with time zone NOT NULL,
+    -- the raw actor ids the row names (agbossjs/agboss#1471, decision 118), written with the row; GIN-indexed
+    actor_ids text[] DEFAULT '{}' NOT NULL,
     CONSTRAINT agboss_paused_executions_pkey PRIMARY KEY (tenant_id, thread_id)
 );
 
@@ -471,6 +505,8 @@ CREATE TABLE IF NOT EXISTS agboss_pauses (
     poll_attempts integer,
     poll_consecutive_failures integer,
     last_polled_at timestamp with time zone,
+    -- the raw actor ids the row names (agbossjs/agboss#1471, decision 118), written with the row; GIN-indexed
+    actor_ids text[] DEFAULT '{}' NOT NULL,
     CONSTRAINT agboss_pauses_pkey PRIMARY KEY (tenant_id, pause_id),
     CONSTRAINT agboss_pauses_seq_key UNIQUE (seq),
     CONSTRAINT agboss_pauses_tenant_id_root_execution_id_step_key_key UNIQUE (tenant_id, root_execution_id, step_key)
@@ -581,3 +617,22 @@ CREATE INDEX IF NOT EXISTS agboss_execution_summaries_by_memory ON agboss_execut
 -- the pruning mark's seed row: `-infinity` means nothing has been pruned yet. A save reads this row
 -- FOR SHARE: without it a save finds no mark. Rerunnable.
 INSERT INTO agboss_cost_entries_pruned (id, pruned_before) VALUES (true, '-infinity') ON CONFLICT (id) DO NOTHING;
+
+CREATE INDEX IF NOT EXISTS agboss_pauses_by_actor ON agboss_pauses USING gin (actor_ids);
+CREATE INDEX IF NOT EXISTS agboss_paused_executions_by_actor ON agboss_paused_executions USING gin (actor_ids);
+CREATE INDEX IF NOT EXISTS agboss_pause_notices_by_actor ON agboss_pause_notices USING gin (actor_ids);
+CREATE INDEX IF NOT EXISTS agboss_pause_answers_by_actor ON agboss_pause_answers USING gin (actor_ids);
+CREATE INDEX IF NOT EXISTS agboss_thread_status_transitions_by_actor ON agboss_thread_status_transitions USING gin (actor_ids);
+CREATE INDEX IF NOT EXISTS agboss_execution_history_by_actor ON agboss_execution_history USING gin (actor_ids);
+
+-- The anonymised actors of a tenant (agbossjs/agboss#1471, decisions 61, 70, 118): by the one-way lookup hash, never by the
+-- id; the pseudonym every write of that actor is rewritten to, whether its organisation goes too, and the key checks
+-- of every key the writer held. A tenant's erasure deletes them; an owner's or a thread's leaves them.
+CREATE TABLE IF NOT EXISTS agboss_actor_rewrites (
+    tenant_id text NOT NULL,
+    lookup_hash text NOT NULL,
+    pseudonym text NOT NULL,
+    anonymise_org_id boolean NOT NULL,
+    key_checks text[] DEFAULT '{}' NOT NULL,
+    CONSTRAINT agboss_actor_rewrites_pkey PRIMARY KEY (tenant_id, lookup_hash)
+);

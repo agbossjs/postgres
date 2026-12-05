@@ -1,3 +1,7 @@
+import { assertNotBlocked } from "./erasure/erasure-claim.js";
+import { erasingOn } from "./erasure/erase-by-map.js";
+import type { DataMap } from "@agboss/core";
+import { A2A_DIRECT_MESSAGE_DATA_MAP } from "./data-maps/service-maps.js";
 import { Injectable, type StoreDescriptor } from "@agboss/core";
 import {
   DIRECT_MESSAGE_CLAIM,
@@ -69,8 +73,14 @@ const IN_FLIGHT_UNDER = `${MESSAGE_KEY} AND state = $4 AND attempt_id = $5`;
  * Times are the caller's (the application's `Clock`), as parameters. Listed in
  * `@Application({ providers })` beside `PostgresA2ATaskRepository`, with `postgresUrl`.
  */
-@Injectable({ deps: [PostgresConnection] })
+@Injectable({ deps: [PostgresConnection], effect: "writes-db" })
 export class PostgresA2ADirectMessageRepository extends A2ADirectMessageRepository {
+  /** What the store keeps of a person (agbossjs/agboss#1470, ADR-0037). */
+  static readonly dataMap: DataMap = A2A_DIRECT_MESSAGE_DATA_MAP;
+
+  /** Executes the data map's erasure for the scope (agbossjs/agboss#1471, ADR-0037). */
+  readonly eraseData = erasingOn(() => this.connection.pool, A2A_DIRECT_MESSAGE_DATA_MAP);
+
   static override readonly store: StoreDescriptor = { backend: "postgres" };
 
   constructor(private readonly connection: PostgresConnection) {
@@ -84,6 +94,11 @@ export class PostgresA2ADirectMessageRepository extends A2ADirectMessageReposito
   saveIfAbsent(message: NewA2ADirectMessage): Promise<A2ADirectMessageSave> {
     const saved = savedOf(message);
     return inPoolTransaction(this.connection.pool, async (client) => {
+      await assertNotBlocked(client, {
+        tenantId: message.tenantId,
+        ownerId: message.ownerId,
+        threadId: message.contextId,
+      });
       for (let attempt = 1; attempt <= SAVE_ATTEMPTS; attempt += 1) {
         const answer = await savedDirectOnce(client, message, saved);
         if (answer !== undefined) return answer;

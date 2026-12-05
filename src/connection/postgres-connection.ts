@@ -93,7 +93,7 @@ export function listenerOf(
  * fails, ends the pool; at `onDestroy`, after its stores, it ends the pool. The DI token a subclass
  * of a PostgreSQL store names in its `deps`.
  */
-@Injectable({ deps: [DATABASE_SETTINGS] })
+@Injectable({ deps: [DATABASE_SETTINGS], effect: "writes-db" })
 export class PostgresConnection implements OnInit, OnDestroy, OnAbandon {
   /** The instance's pool: every store's statements, every transaction's connection. */
   readonly pool: pg.Pool;

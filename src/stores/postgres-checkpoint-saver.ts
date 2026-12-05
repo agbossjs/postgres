@@ -36,7 +36,7 @@ const ThreadRow = z.object({ thread_id: z.string() });
  * recovery continues a `running` tree from its last checkpoint. It never ends the shared pool:
  * `PostgresConnection` does, when the instance stops.
  */
-@Injectable({ deps: [PostgresConnection] })
+@Injectable({ deps: [PostgresConnection], effect: "writes-db" })
 export class PostgresCheckpointSaver extends BaseCheckpointSaver {
   readonly #saver: () => Promise<PostgresSaver>;
 

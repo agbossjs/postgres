@@ -1,3 +1,6 @@
+import { erasingOn } from "./erasure/erase-by-map.js";
+import type { DataMap } from "@agboss/core";
+import { PAUSED_EXECUTION_DATA_MAP } from "./data-maps/pause-maps.js";
 import { Clock, Injectable, type PauseCancellation, type PauseRecord } from "@agboss/core";
 import type {
   PauseAnswer,
@@ -28,8 +31,14 @@ import { PostgresPausePollRepository } from "./postgres-pause-polls.repository.j
  * so two instances never claim one. With `PostgresCheckpointSaver` a pause made on one instance is
  * resumed on any. On the application's `@DatabaseStorage({ driver: PostgresDriver({ url }) })`.
  */
-@Injectable({ deps: [PostgresConnection, Clock] })
+@Injectable({ deps: [PostgresConnection, Clock], effect: "writes-db" })
 export class PostgresPausedExecutionRepository extends PostgresPausePollRepository {
+  /** What the store keeps of a person (agbossjs/agboss#1470, ADR-0037). */
+  static readonly dataMap: DataMap = PAUSED_EXECUTION_DATA_MAP;
+
+  /** Executes the data map's erasure for the scope (agbossjs/agboss#1471, ADR-0037). */
+  readonly eraseData = erasingOn(() => this.connection.pool, PAUSED_EXECUTION_DATA_MAP);
+
   markSentByTenantIdAndPauseId(
     tenantId: string,
     pauseId: string,

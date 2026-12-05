@@ -44,6 +44,7 @@ import { ClusterLeaseTake } from '@agboss/core/stores';
 import { CostCounter } from '@agboss/core';
 import { CostLedgerRepository } from '@agboss/core';
 import { DatabaseDriver } from '@agboss/core/stores';
+import type { DataMap } from '@agboss/core';
 import { DriverTimeouts } from '@agboss/core/stores';
 import { EffectKey } from '@agboss/core/stores';
 import { EndedTree } from '@agboss/core/stores';
@@ -54,6 +55,7 @@ import { ErasureJob } from '@agboss/core';
 import { ErasureOpen } from '@agboss/core';
 import { ErasureScope } from '@agboss/core';
 import { ErasureStatus } from '@agboss/core';
+import { ErasureTarget } from '@agboss/core';
 import { ExecutionAnomalyMark } from '@agboss/core';
 import { ExecutionAuditEventRecord } from '@agboss/core';
 import { ExecutionAuditLogRepository } from '@agboss/core';
@@ -146,6 +148,7 @@ import type { StopMark } from '@agboss/core';
 import { StoreClock } from '@agboss/core';
 import { StoreDescriptor } from '@agboss/core';
 import { StoreDescriptor as StoreDescriptor_2 } from '@agboss/core/stores';
+import { StoreErasure } from '@agboss/core';
 import { Summary } from '@agboss/core';
 import { ThreadStatusTransition } from '@agboss/core';
 import { TreeKeys } from '@agboss/core';
@@ -222,9 +225,11 @@ export class PostgresA2ADirectMessageRepository extends A2ADirectMessageReposito
     constructor(connection: PostgresConnection);
     // (undocumented)
     completeIfInFlight(key: A2ADirectMessageKey, attemptId: string, reply: A2ADirectMessageReply, completedAt: Date): Promise<A2ADirectMessageRecord | undefined>;
+    static readonly dataMap: DataMap;
     deleteExpired(cutoffsByEndpoint: ReadonlyMap<string, Date>, limit: number): Promise<number>;
     // (undocumented)
     deleteIfInFlight(key: A2ADirectMessageKey, attemptId: string): Promise<boolean>;
+    readonly eraseData: (target: ErasureTarget) => Promise<StoreErasure>;
     // (undocumented)
     findAllInFlightByExpiresAtBefore(now: Date, limit: number): Promise<readonly A2ADirectMessageRecord[]>;
     // (undocumented)
@@ -244,7 +249,9 @@ export class PostgresA2ATaskRepository extends A2ATaskRepository {
     constructor(connection: PostgresConnection);
     // (undocumented)
     compareAndSetStatus(key: A2ATaskKey, expectedVersion: number, status: A2ATaskStatus, statusAt: Date): Promise<A2ATaskRecord | undefined>;
+    static readonly dataMap: DataMap;
     deleteExpired(cutoffsByEndpoint: ReadonlyMap<string, Date>): Promise<number>;
+    readonly eraseData: (target: ErasureTarget) => Promise<StoreErasure>;
     // (undocumented)
     findById(key: A2ATaskKey): Promise<A2ATaskRecord | undefined>;
     // (undocumented)
@@ -290,8 +297,10 @@ export class PostgresChildExecutionQueueRepository extends ChildExecutionQueueRe
     completeByTenantIdAndExecutionId(tenantId: string, executionId: string, end: ChildExecutionEnd): Promise<boolean>;
     // (undocumented)
     countByStatus(): Promise<ChildExecutionQueueCounts>;
+    static readonly dataMap: DataMap;
     // (undocumented)
     deleteAllByTenantIdAndRootExecutionId(tenantId: string, rootExecutionId: string): Promise<void>;
+    readonly eraseData: (target: ErasureTarget) => Promise<StoreErasure>;
     // (undocumented)
     findByTenantIdAndExecutionId(tenantId: string, executionId: string): Promise<QueuedChildExecution | undefined>;
     findQueuedIsolatedWorkerChildren(limit: number, eligibility?: ChildClaimEligibility): Promise<readonly QueuedChildExecution[]>;
@@ -330,6 +339,7 @@ export interface PostgresConnectionSettings {
 // @public
 export class PostgresCostLedgerRepository extends CostLedgerRepository {
     constructor(connection: PostgresConnection);
+    static readonly dataMap: DataMap;
     // (undocumented)
     deleteByMadeAtBefore(cutoff: Date): Promise<void>;
     // (undocumented)
@@ -391,6 +401,7 @@ export abstract class PostgresErasureLeases extends PostgresLeaseMarks {
 // @public (undocumented)
 export class PostgresExecutionAuditLogRepository extends ExecutionAuditLogRepository {
     constructor(connection: PostgresConnection);
+    static readonly dataMap: DataMap;
     deleteExpired(cutoff: Date, isEnded: EndedTree_2): Promise<number>;
     // (undocumented)
     findAllByTenantIdAndRootExecutionIdOrderByOccurredAt(tenantId: string, rootExecutionId: string): Promise<readonly ExecutionAuditEventRecord[]>;
@@ -407,9 +418,11 @@ export class PostgresExecutionHistoryRepository extends ExecutionHistoryReposito
     appendFeedback(tenantId: string, executionId: string, entry: ExecutionFeedbackEntry): Promise<boolean>;
     // (undocumented)
     compactPayloadsBefore(cutoff: Date): Promise<number>;
+    static readonly dataMap: DataMap;
     deleteExpired(cutoff: Date): Promise<number>;
     // (undocumented)
     deleteRunning(tenantId: string, executionId: string): Promise<boolean>;
+    readonly eraseData: (target: ErasureTarget) => Promise<StoreErasure>;
     // (undocumented)
     findAllByExecutionId(executionId: string): Promise<ExecutionHistoryRecord[]>;
     // (undocumented)
@@ -431,6 +444,8 @@ export class PostgresExecutionLeaseRepository extends PostgresErasureLeases {
     constructor(connection: PostgresConnection, clock: StoreClock, applicationContext: ApplicationContext);
     // (undocumented)
     acquire(tenantId: string, rootExecutionId: string, duration: Milliseconds): Promise<ExecutionLease_2 | undefined>;
+    static readonly dataMap: DataMap;
+    readonly eraseData: (target: ErasureTarget) => Promise<StoreErasure>;
     // (undocumented)
     ping(): Promise<void>;
     // (undocumented)
@@ -465,8 +480,10 @@ export class PostgresExecutionRecordRepository extends ExecutionRecordRepository
     // (undocumented)
     completeUnlessInterrupted(id: string, outcome: TurnOutcome, context?: StatusContext): Promise<boolean>;
     createThread(thread: NewThread): Promise<string>;
+    static readonly dataMap: DataMap;
     // (undocumented)
     deleteIdleThreads(cutoffs: ReadonlyMap<string, Date>, isEnded: EndedTree): Promise<number>;
+    readonly eraseData: (target: ErasureTarget) => Promise<StoreErasure>;
     // (undocumented)
     findByStatus(query: ExecutionRecordStatusQuery): Promise<Page<Turn>>;
     // (undocumented)
@@ -505,8 +522,10 @@ export class PostgresExecutionRecordRepository extends ExecutionRecordRepository
 // @public
 export class PostgresExecutionTreeRepository extends ExecutionTreeRepository {
     constructor(connection: PostgresConnection);
+    static readonly dataMap: DataMap;
     // (undocumented)
     deleteAllInTree(tree: ExecutionTree): Promise<void>;
+    readonly eraseData: (target: ErasureTarget) => Promise<StoreErasure>;
     // (undocumented)
     findByIdInTree(tree: ExecutionTree, key: string): Promise<ExecutionTreeValue | undefined>;
     // (undocumented)
@@ -518,7 +537,9 @@ export class PostgresExecutionTreeRepository extends ExecutionTreeRepository {
 // @public
 export class PostgresFencedEffectRepository extends FencedEffectRepository {
     constructor(connection: PostgresConnection, clock: StoreClock);
+    static readonly dataMap: DataMap;
     deleteExpired(now: Date): Promise<number>;
+    readonly eraseData: (target: ErasureTarget) => Promise<StoreErasure>;
     // (undocumented)
     ping(): Promise<void>;
     // (undocumented)
@@ -610,9 +631,11 @@ export interface PostgresLiveLeasesErrorOptions {
 // @public
 export class PostgresMeshRequestRepository extends MeshRequestRepository {
     constructor(connection: PostgresConnection);
+    static readonly dataMap: DataMap;
     // (undocumented)
     deleteByKey(key: MeshRequestKey, attemptId: string): Promise<boolean>;
     deleteExpired(now: Date): Promise<number>;
+    readonly eraseData: (target: ErasureTarget) => Promise<StoreErasure>;
     // (undocumented)
     findByKey(key: MeshRequestKey): Promise<MeshRequestRecord | undefined>;
     // (undocumented)
@@ -643,7 +666,9 @@ export class PostgresMigrationChangedError extends AGBossError {
 // @public
 export class PostgresOutboundCallRepository extends OutboundCallRepository {
     constructor(connection: PostgresConnection, clock: StoreClock);
+    static readonly dataMap: DataMap;
     deleteExpired(now: Date): Promise<number>;
+    readonly eraseData: (target: ErasureTarget) => Promise<StoreErasure>;
     // (undocumented)
     findAllByTenantIdAndRootExecutionId(tenantId: string, rootExecutionId: string): Promise<readonly OutboundCallRecord[]>;
     findAllByTenantIdAndStatus(query: OutboundCallStatusQuery): Promise<Page<OutboundCallRecord>>;
@@ -672,8 +697,10 @@ export class PostgresPausedExecutionRepository extends PostgresPausePollReposito
     changeTimeoutByTenantIdAndPauseId(tenantId: string, pauseId: string, change: PauseTimeoutChange, at: Date, recipients: PauseRecipients): Promise<PauseRecord | undefined>;
     // (undocumented)
     closeUntakenByTenantIdAndPauseId(tenantId: string, pauseId: string, resolution: PauseUntakenResolution, at: Date, recipients: PauseRecipients): Promise<PauseRecord | undefined>;
+    static readonly dataMap: DataMap;
     // (undocumented)
     decideByTenantIdAndPauseId(tenantId: string, pauseId: string, answer: PauseAnswer, at: Date, seen: PauseSeen): Promise<boolean>;
+    readonly eraseData: (target: ErasureTarget) => Promise<StoreErasure>;
     // (undocumented)
     expireByTenantIdAndPauseId(tenantId: string, pauseId: string, expiry: PauseExpiry, at: Date, recipients: PauseRecipients): Promise<PauseRecord | undefined>;
     // (undocumented)
@@ -772,6 +799,7 @@ export class PostgresRateLimitRepository extends RateLimitRepository {
     addToWindow(key: string, amount: number, window: Milliseconds, limit?: number): Promise<number | undefined>;
     // (undocumented)
     clearWindow(key: string): Promise<void>;
+    static readonly dataMap: DataMap;
     // (undocumented)
     pausedUntil(key: string): Promise<Date | undefined>;
     // (undocumented)

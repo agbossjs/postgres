@@ -87,6 +87,9 @@ async function charged(
 }
 
 @Action({
+  timeout: seconds(3600),
+  effect: "at-least-once",
+  reason: "a test fixture: a repeat of its step is harmless",
   name: "charge-action",
   description: "Charges the job's order, keyed by the step",
   input: { job: JobDto },
@@ -107,6 +110,9 @@ export class ChargeAction implements ActionHandler<ChargeAction> {
 }
 
 @Action({
+  timeout: seconds(3600),
+  effect: "at-least-once",
+  reason: "a test fixture: a repeat of its step is harmless",
   name: "order-charge-action",
   description: "Charges the job's order, keyed by the order",
   input: { job: JobDto },
