@@ -9,7 +9,8 @@ import {
 import type { PoolClient } from "pg";
 import { changesOf, firstRowOf, rowsOf, type Queryable } from "../../connection/query.js";
 import { COLUMNS, jobOf } from "./erasure-job-rows.js";
-import { keysOf, selectorKeyOf } from "./erasure-keys.js";
+import { selectorKeyOf } from "@agboss/core/stores";
+import { keysOf } from "./erasure-keys.js";
 
 /**
  * The jobs and blocks of an erasure on PostgreSQL (agbossjs/agboss#1471, ADR-0037), each function in the caller's
