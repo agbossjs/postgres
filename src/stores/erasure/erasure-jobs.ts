@@ -4,12 +4,13 @@ import {
   type ErasureCancelOutcome,
   type ErasureJob,
   type ErasureOpen,
-  type ErasureScope,
 } from "@agboss/core";
 import type { PoolClient } from "pg";
 import { changesOf, firstRowOf, rowsOf, type Queryable } from "../../connection/query.js";
 import { COLUMNS, jobOf } from "./erasure-job-rows.js";
-import { selectorKeyOf } from "@agboss/core/stores";
+import { ActorKeyMismatchError, lookupHashesOfOpen, selectorKeyOf } from "@agboss/core/stores";
+import { lockedExclusiveForActors } from "../actors/actor-locks.js";
+import { assertRewritesReadable, recordedRewrites } from "../actors/actor-rewrites.js";
 import { keysOf } from "./erasure-keys.js";
 
 /**
@@ -22,25 +23,32 @@ import { keysOf } from "./erasure-keys.js";
 
 const UNFINISHED = "status NOT IN ('completed', 'cancelled')";
 
-/** An actor request is not served yet: it fails closed, before anything is written. */
-function assertScope(request: ErasureOpen): ErasureScope {
-  const { selector } = request;
-  if (selector.kind === ErasureKind.Actor || request.actor !== undefined)
-    throw new Error(
-      "anonymising an actor is not supported by this version of @agboss/postgres (agbossjs/postgres#92)",
-    );
-  return selector;
-}
-
-/** The unfinished job of a selector's key. */
-async function unfinishedOf(database: Queryable, key: string): Promise<ErasureJob | undefined> {
-  const row = await firstRowOf(
-    database,
-    `SELECT ${COLUMNS} FROM agboss_erasure_jobs WHERE selector_key = $1 AND ${UNFINISHED}`,
-    [key],
-  );
+/** The unfinished job of the request's selector (an actor's: under any of its lookup hashes, the key may have rotated). */
+async function unfinishedOf(
+  database: Queryable,
+  request: ErasureOpen,
+): Promise<ErasureJob | undefined> {
+  const hashes = request.actor === undefined ? undefined : lookupHashesOfOpen(request.actor);
+  const row =
+    hashes === undefined
+      ? await firstRowOf(
+          database,
+          `SELECT ${COLUMNS} FROM agboss_erasure_jobs WHERE selector_key = $1 AND ${UNFINISHED}`,
+          [selectorKeyOf(request.selector)],
+        )
+      : await firstRowOf(
+          database,
+          `SELECT ${COLUMNS} FROM agboss_erasure_jobs WHERE tenant_id = $1 AND kind = 'actor'
+             AND actor_hash = ANY($2::text[]) AND ${UNFINISHED}`,
+          [request.selector.tenantId, [...hashes]],
+        );
   return row === undefined ? undefined : jobOf(row);
 }
+
+/** Ends the actor requests of a tenant: `Cancelled`, the seal wiped, the epoch raised so a runner still going is refused. */
+const ENDED_ACTOR_JOBS = `UPDATE agboss_erasure_jobs SET status = 'cancelled', epoch = epoch + 1, lease_until = 0,
+    sealed_actor_id = NULL
+  WHERE tenant_id = $1 AND kind = 'actor' AND ${UNFINISHED}`;
 
 /** The tenant lock of a claim (shared) and an opening erasure (exclusive): they never miss each other. */
 const TENANT_LOCK = "agboss_erasure:";
@@ -61,43 +69,77 @@ export const lockedForClaim = (client: PoolClient, tenantId: string): Promise<un
   lockedTenant(client, tenantId, "_shared");
 
 const INSERT_JOB = `INSERT INTO agboss_erasure_jobs (job_id, tenant_id, kind, selector_key, owner_id, thread_id,
-    status, options, state, created_at)
-  VALUES ($1, $2, $3, $4, $5, $6, 'blocked', $7, '{}', $8::bigint)
+    actor_hash, sealed_actor_id, status, options, state, created_at)
+  VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, '{}', $11::bigint)
   ON CONFLICT DO NOTHING`;
 
 const INSERT_BLOCK = `INSERT INTO agboss_erasure_blocks (job_id, tenant_id, kind, owner_id, thread_id)
   VALUES ($1, $2, $3, $4, $5)`;
 
 /**
- * Opens the request: its job and its block in one transaction under the tenant's exclusive lock — which waits for every
- * claim in flight, so a tree started a moment before is committed and found by the phase 1 that follows — or the
- * unfinished job of the same selector.
+ * Opens the request: its job and, for a scope, its block in one transaction under the tenant's exclusive lock — which waits
+ * for every claim in flight, so a tree started a moment before is committed and found by the phase 1 that follows — or the
+ * unfinished job of the same selector. An actor request writes its rewrite (what the write guard replaces the actor with)
+ * and the sealed actor id in the same transaction, and starts in phase 2: it blocks nothing and drains nothing. A tenant's
+ * erasure ends the tenant's actor requests in its transaction; a tenant whose rewrites this instance's keys cannot read
+ * refuses a new actor request (fail closed).
  */
 export async function openedErasure(
   client: PoolClient,
   request: ErasureOpen,
   now: number,
 ): Promise<ErasureJob> {
-  const scope = assertScope(request);
-  await lockedTenant(client, scope.tenantId, "");
-  const key = selectorKeyOf(scope);
-  const found = await unfinishedOf(client, key);
+  const { selector, actor } = request;
+  await lockedTenant(client, selector.tenantId, "");
+  await checkedActorSide(client, request);
+  const found = await unfinishedOf(client, request);
   if (found !== undefined) return found;
-  const { owner, thread } = keysOf(scope);
+  const isActor = selector.kind === ErasureKind.Actor;
+  const { owner, thread, actor: hash } = keysOf(selector);
   await changesOf(client, INSERT_JOB, [
-    ...[request.jobId, scope.tenantId, scope.kind, key],
-    ...[owner, thread, request.options, now],
+    ...[request.jobId, selector.tenantId, selector.kind, selectorKeyOf(selector)],
+    ...[owner, thread, hash, actor?.sealedActorId ?? null],
+    ...[isActor ? ErasureStatus.Erasing : ErasureStatus.Blocked, request.options, now],
   ]);
-  await changesOf(client, INSERT_BLOCK, [
-    request.jobId,
-    scope.tenantId,
-    scope.kind,
-    owner ?? "",
-    thread ?? "",
-  ]);
+  if (actor !== undefined) await recordedActor(client, selector.tenantId, actor.rewrites);
+  if (!isActor)
+    await changesOf(client, INSERT_BLOCK, [
+      request.jobId,
+      selector.tenantId,
+      selector.kind,
+      owner ?? "",
+      thread ?? "",
+    ]);
   const job = await erasureJobById(client, request.jobId);
   if (job === undefined) throw new Error("the erasure job just opened is not on its row");
   return job;
+}
+
+/** Before a request opens: a tenant's erasure ends the tenant's actor jobs, and an actor request needs rewrites this instance can read. */
+async function checkedActorSide(client: PoolClient, request: ErasureOpen): Promise<void> {
+  const { selector, actor } = request;
+  if (selector.kind === ErasureKind.Tenant && (await unfinishedOf(client, request)) === undefined)
+    await changesOf(client, ENDED_ACTOR_JOBS, [selector.tenantId]);
+  if (actor !== undefined)
+    await assertRewritesReadable(
+      client,
+      selector.tenantId,
+      actor.rewrites[0].keyChecks,
+      () => new ActorKeyMismatchError(),
+    );
+}
+
+/** The actor request's rewrite, recorded under the tenant's actor lock (exclusive: writes in flight have ended). */
+async function recordedActor(
+  client: PoolClient,
+  tenantId: string,
+  rewrites: NonNullable<ErasureOpen["actor"]>["rewrites"],
+): Promise<void> {
+  if (!(await lockedExclusiveForActors(client, tenantId)))
+    throw new Error(
+      "the actor lock of the tenant stayed taken by writes in flight: the request is retried",
+    );
+  await recordedRewrites(client, tenantId, rewrites);
 }
 
 export async function erasureJobById(

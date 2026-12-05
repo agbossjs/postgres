@@ -11,6 +11,7 @@ import {
 import type { ExecutionTree } from "@agboss/core/stores";
 import type { Milliseconds } from "@agboss/core/units";
 import { inPoolTransaction } from "../connection/transaction.js";
+import { actorRewriteById } from "./erasure/erasure-actors.js";
 import { claimedWithKeys } from "./erasure/erasure-claim.js";
 import {
   cancelledErasure,
@@ -28,9 +29,6 @@ import { PostgresLeaseMarks } from "./postgres-lease-marks.repository.js";
  * The erasure state of the lease store (agbossjs/agboss#1471, ADR-0037): the jobs and blocks of an erasure, the claim of
  * an execution id that refuses a blocked or erased tree, the trees a scope reaches and `erased_at` of a tree's fence row
  * (`erasure/`). The base of `PostgresExecutionLeaseRepository`.
- *
- * TODO(postgres#92): an actor's anonymisation (`actorRewriteOf`, an actor request's rewrite and seal) is not written yet:
- * `openErasure` refuses an actor request before anything is written, and no rewrite is ever found.
  */
 export abstract class PostgresErasureLeases extends PostgresLeaseMarks {
   async claimExecutionId(
@@ -44,8 +42,11 @@ export abstract class PostgresErasureLeases extends PostgresLeaseMarks {
     return inPoolTransaction(this.connection.pool, (client) => openedErasure(client, request, now));
   }
 
-  actorRewriteOf(): Promise<ActorRewriteRecord | undefined> {
-    return Promise.resolve(undefined);
+  actorRewriteOf(
+    tenantId: string,
+    lookupHashes: readonly string[],
+  ): Promise<ActorRewriteRecord | undefined> {
+    return actorRewriteById(this.connection.pool, tenantId, lookupHashes);
   }
 
   erasureJobOf(jobId: string): Promise<ErasureJob | undefined> {

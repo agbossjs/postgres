@@ -20,10 +20,10 @@ import { escapedJsonOf } from "../nul-escape.js";
  */
 export const SAVE = `INSERT INTO agboss_execution_history AS h
     (tenant_id, execution_id, thread_id, started_at, started_ms, ended_at, workflow, route, status,
-     feedback_count, anomaly_count, payload_compacted, record)
+     feedback_count, anomaly_count, payload_compacted, record, actor_ids)
   VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9,
      jsonb_array_length($10::jsonb -> 'feedback'), jsonb_array_length($10::jsonb -> 'anomalies'),
-     $11, $10::jsonb)
+     $11, $10::jsonb, $12::text[])
   ON CONFLICT (tenant_id, execution_id) DO UPDATE SET
     thread_id = EXCLUDED.thread_id,
     ended_at = EXCLUDED.ended_at,
@@ -31,13 +31,17 @@ export const SAVE = `INSERT INTO agboss_execution_history AS h
     route = EXCLUDED.route,
     status = EXCLUDED.status,
     payload_compacted = EXCLUDED.payload_compacted,
+    actor_ids = EXCLUDED.actor_ids,
     record = EXCLUDED.record || jsonb_build_object(
       'startedAt', h.record -> 'startedAt',
       'feedback', h.record -> 'feedback',
       'anomalies', h.record -> 'anomalies')`;
 
-/** The save's parameters, in the order of `SAVE`. */
-export const saveParametersOf = (record: ExecutionHistoryRecord): readonly unknown[] => [
+/** The save's parameters, in the order of `SAVE`: the record as the write guard keeps it, and the actor ids it names. */
+export const saveParametersOf = (
+  record: ExecutionHistoryRecord,
+  actorIds: readonly string[],
+): readonly unknown[] => [
   record.tenantId,
   record.executionId,
   record.threadId,
@@ -49,6 +53,7 @@ export const saveParametersOf = (record: ExecutionHistoryRecord): readonly unkno
   record.status,
   escapedJsonOf(record),
   record.payloadCompacted === true,
+  [...actorIds],
 ];
 
 /**

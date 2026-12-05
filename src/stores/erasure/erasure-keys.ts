@@ -1,9 +1,14 @@
-import { ErasureKind, type ErasureScope } from "@agboss/core";
+import { ErasureKind, type ErasureSelector } from "@agboss/core";
 
-/** The owner and thread columns a scope names: `null` where it has none. */
+/** The owner, thread and actor-hash columns a selector names: `null` where it has none. */
 export const keysOf = (
-  scope: ErasureScope,
-): { readonly owner: string | null; readonly thread: string | null } => ({
-  owner: scope.kind === ErasureKind.Owner ? scope.ownerId : null,
-  thread: scope.kind === ErasureKind.Thread ? scope.threadId : null,
+  selector: ErasureSelector,
+): {
+  readonly owner: string | null;
+  readonly thread: string | null;
+  readonly actor: string | null;
+} => ({
+  owner: selector.kind === ErasureKind.Owner ? selector.ownerId : null,
+  thread: selector.kind === ErasureKind.Thread ? selector.threadId : null,
+  actor: selector.kind === ErasureKind.Actor ? selector.lookupHash : null,
 });

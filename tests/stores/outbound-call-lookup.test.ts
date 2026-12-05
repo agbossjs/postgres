@@ -17,7 +17,8 @@ const BASE = {
   idempotencyKey: "run-1:charge:1",
   name: "charge",
 };
-const ROW = { record: { status: "completed" } };
+// the row a lookup reads: its record, and whether an erasure tombstoned it (the tombstone is refused, never replayed)
+const ROW = { record: { status: "completed" }, erased: false };
 
 const lookup = async (
   fields: object,
@@ -38,7 +39,9 @@ describe("foundRowOf", () => {
     const found = await lookup({}, [[ROW]]);
     const none = await lookup({}, [[]]);
 
-    expect(found.sql[0]).toContain("SELECT record FROM agboss_outbound_calls WHERE scope_key = $1");
+    expect(found.sql[0]).toContain(
+      "SELECT record, erased FROM agboss_outbound_calls WHERE scope_key = $1",
+    );
     expect(found.row).toEqual(ROW);
     expect(found.values).toEqual([["default:run-1", "run-1:charge:1", "charge"]]);
     expect(none.row).toBeUndefined();

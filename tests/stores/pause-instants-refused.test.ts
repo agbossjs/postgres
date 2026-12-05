@@ -338,8 +338,8 @@ describe("markSent's statements", () => {
 
     const update = sendUpdate(sent);
     expect(isPending).toBe(true);
-    expect(update?.sql).toBe(
-      "UPDATE agboss_pauses SET record = $3::jsonb WHERE tenant_id = $1 AND pause_id = $2",
+    expect(update?.sql).toMatch(
+      /^UPDATE agboss_pauses SET record = \$3::jsonb[\s\S]*WHERE tenant_id = \$1 AND pause_id = \$2$/u,
     );
     expect(update?.values.slice(0, 2)).toEqual(["default", "p"]);
     expect(JSON.parse(String(update?.values[2]))).toMatchObject({ pauseId: "p", isSent: true });

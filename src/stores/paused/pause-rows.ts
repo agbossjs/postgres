@@ -3,6 +3,8 @@ import { assertPauseInstants } from "@agboss/core/stores";
 import type pg from "pg";
 import { z } from "zod";
 import { changesOf, firstRowOf, rowsOf } from "../../connection/query.js";
+import { inPoolTransaction } from "../../connection/transaction.js";
+import { guardedPause } from "../actors/pause-actors.js";
 import { pauseRecordOf } from "../framework-json.js";
 import { escapedJsonOf, unescapedJson } from "../nul-escape.js";
 
@@ -45,23 +47,28 @@ export class PauseRows {
   async findOrCreate(pause: PauseRecord): Promise<PauseRecord> {
     // a time a `Date` cannot keep (Invalid Date: `null` in the JSON, a syntax error as a column) is refused first
     assertPauseInstants(pause);
-    const inserted = await firstRowOf(
-      this.pool,
-      `INSERT INTO agboss_pauses (tenant_id, pause_id, step_key, root_execution_id, status,
-         expires_at, remind_at, record)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8::jsonb)
-       ON CONFLICT ${STEP_KEY} DO NOTHING RETURNING record`,
-      [
-        pause.tenantId,
-        pause.pauseId,
-        pause.stepKey,
-        pause.rootExecutionId,
-        pause.status,
-        pause.expiresAt ?? null,
-        pause.remindAt ?? null,
-        escapedJsonOf(pause),
-      ],
-    );
+    // one transaction: the write guard reads the tenant's rewrites in it, so an anonymised actor never comes back (#1471)
+    const inserted = await inPoolTransaction(this.pool, async (client) => {
+      const guarded = await guardedPause(client, pause);
+      return firstRowOf(
+        client,
+        `INSERT INTO agboss_pauses (tenant_id, pause_id, step_key, root_execution_id, status,
+           expires_at, remind_at, record, actor_ids)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8::jsonb, $9::text[])
+         ON CONFLICT ${STEP_KEY} DO NOTHING RETURNING record`,
+        [
+          pause.tenantId,
+          pause.pauseId,
+          pause.stepKey,
+          pause.rootExecutionId,
+          pause.status,
+          pause.expiresAt ?? null,
+          pause.remindAt ?? null,
+          escapedJsonOf(guarded.pause),
+          [...guarded.ids],
+        ],
+      );
+    });
     if (inserted !== undefined) return recordOfRow(inserted);
     return recordOfRow(
       await this.findByStepKey(pause.tenantId, pause.rootExecutionId, pause.stepKey),

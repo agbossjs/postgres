@@ -1,0 +1,224 @@
+import { ActorKeyring } from "@agboss/core";
+import { ActorKeyMismatchError, ActorKeyMissingError, ActorShape } from "@agboss/core/stores";
+import { describe, expect, it } from "vitest";
+import { lockedExclusiveForActors } from "../../src/stores/actors/actor-locks.js";
+import {
+  anonymisedActor,
+  PAUSES_ACTORS,
+  NOTICES_ACTORS,
+} from "../../src/stores/actors/anonymise.js";
+import { guardedWrite, PostgresActors } from "../../src/stores/actors/postgres-actors.js";
+import { scriptedPool, type Respond, type Sent } from "./recorded-pool.js";
+
+/**
+ * The actor machinery with no database (agbossjs/agboss#1471): the statements a pool that answers what each test scripts is
+ * sent. The write guard reads the tenant's rewrites in the write's own transaction under the tenant's shared actor lock; the
+ * anonymisation records the rewrite under the exclusive one, then rewrites the rows the `actor_ids` index names, a mailbox's
+ * recipient with them.
+ */
+const TENANT = "acme";
+const ring = new ActorKeyring({ key: "test-root-key" });
+const [HASH = ""] = ring.lookupHashesOf(TENANT, "ann");
+
+const BOOK = (rows: { has_any: boolean; has_unreadable?: boolean; rewrites?: object[] }) => [
+  { has_unreadable: false, rewrites: [], ...rows },
+];
+const isBook = (sql: string): boolean => sql.includes("AS has_any");
+
+async function clientOn(respond: Respond, isBound = true) {
+  const { pool, sent } = scriptedPool(respond);
+  const client = await pool.connect();
+  const actors = new PostgresActors();
+  if (isBound) actors.keyring = ring;
+  Reflect.set(client, "actors", actors);
+  return { client, sent, pool };
+}
+
+describe("the write guard", () => {
+  it("a tenant with no rewrite: the value as it is, read under the shared lock, its ids as the column keeps them", async () => {
+    const { client, sent } = await clientOn((sql) =>
+      isBook(sql) ? BOOK({ has_any: false }) : undefined,
+    );
+
+    const [written] = await guardedWrite(client, TENANT, [[ActorShape.Transition, "a\u0000b"]]);
+
+    expect(written).toEqual({ value: "a\u0000b", ids: ["a0b"] });
+    expect(sent[0]?.sql).toContain("pg_advisory_xact_lock_shared");
+    expect(sent[1]?.values).toEqual([
+      TENANT,
+      ring.keyChecks(),
+      [...ring.lookupHashesOf(TENANT, "a\u0000b")],
+    ]);
+  });
+
+  it("an anonymised actor never comes back under its id: the pseudonym is written and named", async () => {
+    const { client } = await clientOn((sql) =>
+      isBook(sql)
+        ? BOOK({ has_any: true, rewrites: [{ hash: HASH, pseudonym: "anon:1", org: false }] })
+        : undefined,
+    );
+    const pause = { assignees: ["ann", "bob"], trail: [] };
+
+    const [written] = await guardedWrite(client, TENANT, [[ActorShape.Pause, pause]]);
+
+    expect(written?.value).toEqual({ assignees: ["anon:1", "bob"], trail: [] });
+    expect(written?.ids).toEqual(["anon:1", "bob"]);
+  });
+
+  it("a tenant whose rewrites no key of this instance reads fails closed, and so does one with rewrites and no key bound", async () => {
+    const unreadable = await clientOn((sql) =>
+      isBook(sql) ? BOOK({ has_any: true, has_unreadable: true }) : undefined,
+    );
+    const unbound = await clientOn(
+      (sql) => (isBook(sql) ? BOOK({ has_any: true }) : undefined),
+      false,
+    );
+
+    await expect(
+      guardedWrite(unreadable.client, TENANT, [[ActorShape.Transition, "x"]]),
+    ).rejects.toBeInstanceOf(ActorKeyMismatchError);
+    await expect(
+      guardedWrite(unbound.client, TENANT, [[ActorShape.Transition, "x"]]),
+    ).rejects.toBeInstanceOf(ActorKeyMissingError);
+  });
+
+  it("a client the pool did not make is not guarded and asks nothing", async () => {
+    const { pool, sent } = scriptedPool(() => undefined);
+    const client = await pool.connect();
+
+    const [written] = await guardedWrite(client, TENANT, [[ActorShape.Transition, "ann"]]);
+
+    expect(written).toEqual({ value: "ann", ids: ["ann"] });
+    expect(sent).toEqual([]);
+  });
+
+  it("the exclusive actor lock is a try-lock that gives up after its tries, sleeping in the database between them", async () => {
+    const { client, sent } = await clientOn((sql) =>
+      sql.includes("pg_try_advisory") ? [{ got: false }] : undefined,
+    );
+
+    expect(await lockedExclusiveForActors(client, TENANT, 3)).toBe(false);
+
+    expect(sent.filter(({ sql }) => sql.includes("pg_try_advisory_xact_lock"))).toHaveLength(3);
+    expect(sent.filter(({ sql }) => sql.includes("pg_sleep"))).toHaveLength(3);
+  });
+});
+
+const REQUEST = {
+  tenantId: TENANT,
+  actorId: "ann",
+  keyring: ring,
+  rewrite: {
+    lookupHash: HASH,
+    pseudonym: "anon:1",
+    anonymiseOrgId: false,
+    keyChecks: ring.keyChecks(),
+  },
+};
+
+const rewritten = (sent: readonly Sent[], table: string): Sent[] =>
+  sent.filter(({ sql }) => sql.startsWith(`UPDATE ${table}`));
+
+describe("anonymiseActor", () => {
+  it("records the rewrite under the exclusive lock first, then rewrites the rows the index names and re-makes their ids", async () => {
+    const { pool, sent } = scriptedPool((sql) => {
+      if (sql.includes("pg_try_advisory_xact_lock")) return [{ got: true }];
+      if (sql.startsWith("SELECT pause_id, record FROM agboss_pauses"))
+        return [{ pause_id: "p-1", record: { assignees: ["ann", "bob"], trail: [] } }];
+      if (sql.startsWith("UPDATE")) return [{}];
+      return undefined;
+    });
+
+    const counts = await anonymisedActor(pool, [PAUSES_ACTORS], REQUEST);
+
+    expect(counts).toEqual({ agboss_pauses: 1 });
+    const recorded = sent.findIndex(({ sql }) =>
+      sql.startsWith("INSERT INTO agboss_actor_rewrites"),
+    );
+    const selected = sent.findIndex(({ sql }) => sql.startsWith("SELECT pause_id, record"));
+    expect(recorded).toBeGreaterThan(0);
+    expect(selected).toBeGreaterThan(recorded);
+    expect(sent[recorded]?.values).toEqual([TENANT, HASH, "anon:1", false, ring.keyChecks()]);
+    expect(sent[selected]?.sql).toMatch(/actor_ids @> ARRAY\[\$2\]::text\[\][\s\S]*FOR UPDATE$/u);
+    expect(sent[selected]?.values).toEqual([TENANT, "ann"]);
+    const [update] = rewritten(sent, "agboss_pauses");
+    expect(JSON.parse(String(update?.values[2]))).toEqual({
+      assignees: ["anon:1", "bob"],
+      trail: [],
+    });
+    expect(update?.values[3]).toEqual(["anon:1", "bob"]);
+  });
+
+  it("a mailbox of the actor moves to its pseudonym: no raw id stays in the recipient", async () => {
+    const { pool, sent } = scriptedPool((sql) => {
+      if (sql.includes("pg_try_advisory_xact_lock")) return [{ got: true }];
+      if (sql.startsWith("SELECT pause_id, recipient, notices, delivered"))
+        return [
+          {
+            pause_id: "p-1",
+            recipient: "ann",
+            notices: [{ kind: "opened", seq: 1 }],
+            delivered: 0,
+          },
+        ];
+      if (sql.startsWith("UPDATE")) return [{}];
+      return undefined;
+    });
+
+    await anonymisedActor(pool, [NOTICES_ACTORS], REQUEST);
+
+    const [moved] = rewritten(sent, "agboss_pause_notices");
+    expect(moved?.values.slice(0, 4)).toEqual([TENANT, "p-1", "ann", "anon:1"]);
+    expect(moved?.values[5]).toEqual(["anon:1"]);
+    expect(sent.some(({ sql }) => sql.startsWith("DELETE FROM agboss_pause_notices"))).toBe(false);
+  });
+
+  it("a mailbox under the pseudonym already: the two merge, every notice kept, the delivered ones first, the raw row gone", async () => {
+    const { pool, sent } = scriptedPool((sql) => {
+      if (sql.includes("pg_try_advisory_xact_lock")) return [{ got: true }];
+      if (sql.startsWith("SELECT pause_id, recipient, notices, delivered"))
+        return [
+          {
+            pause_id: "p-1",
+            recipient: "ann",
+            notices: [
+              { kind: "raw-sent", seq: 1 },
+              { kind: "raw-waiting", seq: 2 },
+            ],
+            delivered: 1,
+          },
+        ];
+      if (
+        sql.includes("FROM agboss_pause_notices") &&
+        sql.includes("FOR UPDATE") &&
+        !sql.startsWith("SELECT pause_id")
+      )
+        return [
+          {
+            notices: [
+              { kind: "there-sent", seq: 1 },
+              { kind: "there-waiting", seq: 2 },
+            ],
+            delivered: 1,
+            actor_ids: [],
+          },
+        ];
+      if (sql.startsWith("UPDATE") || sql.startsWith("DELETE")) return [{}];
+      return undefined;
+    });
+
+    await anonymisedActor(pool, [NOTICES_ACTORS], REQUEST);
+
+    const [merge] = rewritten(sent, "agboss_pause_notices");
+    expect(merge?.values.slice(0, 3)).toEqual([TENANT, "p-1", "anon:1"]);
+    expect(
+      JSON.parse(String(merge?.values[3])).map((notice: { kind: string }) => notice.kind),
+    ).toEqual(["there-sent", "raw-sent", "there-waiting", "raw-waiting"]);
+    expect(
+      JSON.parse(String(merge?.values[3])).map((notice: { seq: number }) => notice.seq),
+    ).toEqual([1, 2, 3, 4]);
+    expect(merge?.values[4]).toBe(2);
+    const deleted = sent.find(({ sql }) => sql.startsWith("DELETE FROM agboss_pause_notices"));
+    expect(deleted?.values).toEqual([TENANT, "p-1", "ann"]);
+  });
+});

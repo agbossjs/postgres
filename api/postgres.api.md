@@ -19,6 +19,8 @@ import { A2ATaskRecord } from '@agboss/core/stores';
 import { A2ATaskRepository } from '@agboss/core/stores';
 import { A2ATaskSave } from '@agboss/core/stores';
 import { A2ATaskStatus } from '@agboss/core/stores';
+import { ActorAnonymisation } from '@agboss/core';
+import { ActorKeyring } from '@agboss/core';
 import { ActorRewriteRecord } from '@agboss/core';
 import { AGBossError } from '@agboss/core';
 import { ApplicationContext } from '@agboss/core';
@@ -53,6 +55,7 @@ import type { EnvRef } from '@agboss/core';
 import { ErasureCancelOutcome } from '@agboss/core';
 import { ErasureJob } from '@agboss/core';
 import { ErasureOpen } from '@agboss/core';
+import { ErasureReach } from '@agboss/core';
 import { ErasureScope } from '@agboss/core';
 import { ErasureStatus } from '@agboss/core';
 import { ErasureTarget } from '@agboss/core';
@@ -270,6 +273,11 @@ export class PostgresA2ATaskRepository extends A2ATaskRepository {
 }
 
 // @public
+export class PostgresActors {
+    keyring: ActorKeyring | undefined;
+}
+
+// @public
 export class PostgresCheckpointSaver extends BaseCheckpointSaver implements LatestByStepCheckpointSaver {
     constructor(connection: PostgresConnection);
     static readonly dataMap: DataMap;
@@ -313,6 +321,7 @@ export class PostgresChildExecutionQueueRepository extends ChildExecutionQueueRe
 // @public
 export class PostgresConnection implements OnInit, OnDestroy, OnAbandon {
     constructor(source?: PostgresConnectionSettings | ResolvedSettings);
+    readonly actors: PostgresActors;
     onAbandon(): void;
     onDestroy(): Promise<void>;
     onInit(): Promise<void>;
@@ -367,7 +376,7 @@ export interface PostgresDriverOptions {
 // @public
 export abstract class PostgresErasureLeases extends PostgresLeaseMarks {
     // (undocumented)
-    actorRewriteOf(): Promise<ActorRewriteRecord | undefined>;
+    actorRewriteOf(tenantId: string, lookupHashes: readonly string[]): Promise<ActorRewriteRecord | undefined>;
     // (undocumented)
     cancelErasure(jobId: string): Promise<ErasureCancelOutcome>;
     // (undocumented)
@@ -412,8 +421,10 @@ export class PostgresExecutionAuditLogRepository extends ExecutionAuditLogReposi
 // @public
 export class PostgresExecutionHistoryRepository extends ExecutionHistoryRepository {
     constructor(connection: PostgresConnection);
+    readonly anonymiseActor: (request: ActorAnonymisation) => Promise<Readonly<Record<string, number>>>;
     // (undocumented)
     appendFeedback(tenantId: string, executionId: string, entry: ExecutionFeedbackEntry): Promise<boolean>;
+    readonly bindActorKeyring: (keyring: ActorKeyring | undefined) => void;
     // (undocumented)
     compactPayloadsBefore(cutoff: Date): Promise<number>;
     static readonly dataMap: DataMap;
@@ -464,10 +475,12 @@ export class PostgresExecutionRecordRepository extends ExecutionRecordRepository
     constructor(connection: PostgresConnection, clock: Clock, applicationContext: ApplicationContext, idGenerator: IdGenerator);
     // (undocumented)
     addSummary(summary: NewSummary): Promise<Summary>;
+    readonly anonymiseActor: (request: ActorAnonymisation) => Promise<Readonly<Record<string, number>>>;
     // (undocumented)
     append(record: NewTurn, context?: StatusContext): Promise<Turn>;
     // (undocumented)
     before(tenantId: string, threadId: string, turnId: string, limit: number): Promise<Turn[]>;
+    readonly bindActorKeyring: (keyring: ActorKeyring | undefined) => void;
     get builds(): BuildStore;
     // (undocumented)
     byIds(ids: readonly string[]): Promise<Turn[]>;
@@ -500,6 +513,7 @@ export class PostgresExecutionRecordRepository extends ExecutionRecordRepository
     markPauseAnswerNotTaken(tenantId: string, rootExecutionId: string, answer: PauseAnswerRecord): Promise<void>;
     // (undocumented)
     ping(): Promise<void>;
+    reachOfScope(...input: Parameters<ErasureReach["reachOfScope"]>): ReturnType<ErasureReach["reachOfScope"]>;
     // (undocumented)
     savePauseAnswer(tenantId: string, rootExecutionId: string, answer: PauseAnswerRecord): Promise<void>;
     // (undocumented)
@@ -689,6 +703,8 @@ export class PostgresOutboundCallRepository extends OutboundCallRepository {
 
 // @public
 export class PostgresPausedExecutionRepository extends PostgresPausePollRepository {
+    readonly anonymiseActor: (request: ActorAnonymisation) => Promise<Readonly<Record<string, number>>>;
+    readonly bindActorKeyring: (keyring: ActorKeyring | undefined) => void;
     // (undocumented)
     cancelByTenantIdAndPauseId(tenantId: string, pauseId: string, resolution: PauseCancellation, at: Date, recipients: PauseRecipients): Promise<PauseRecord | undefined>;
     // (undocumented)
@@ -705,6 +721,10 @@ export class PostgresPausedExecutionRepository extends PostgresPausePollReposito
     markSentByTenantIdAndPauseId(tenantId: string, pauseId: string, recipients: PauseRecipients, externalRef?: string, nextPollAt?: Date): Promise<boolean>;
     // (undocumented)
     noticeOnceByTenantIdAndPauseId(tenantId: string, pauseId: string, kind: PauseNoticeKind, facts: PauseNoticeFacts, at: Date, recipients: PauseRecipients): Promise<boolean>;
+    readonly openPausesOf: (tenantId: string, actorId: string) => Promise<readonly {
+        readonly pauseId: string;
+        readonly isSoleAssignee: boolean;
+    }[]>;
     // (undocumented)
     reassignByTenantIdAndPauseId(tenantId: string, pauseId: string, replacement: PauseReassignmentChange, at: Date, recipients: PauseRecipients): Promise<PauseRecord | undefined>;
     // (undocumented)

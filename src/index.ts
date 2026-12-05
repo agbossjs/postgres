@@ -57,6 +57,8 @@ export { PostgresPausePollRepository } from "./stores/postgres-pause-polls.repos
 export { PostgresPausedRunRepository } from "./stores/postgres-paused-runs.repository.js";
 export { PostgresChildExecutionQueueRepository } from "./stores/postgres-child-execution-queue.repository.js";
 export { PostgresCheckpointSaver } from "./stores/postgres-checkpoint-saver.js";
+// the actor machinery a connection carries (its public type names it): the key ring the write guard works under
+export { PostgresActors } from "./stores/actors/postgres-actors.js";
 export { PostgresFencedEffectRepository } from "./stores/postgres-fenced-effect.repository.js";
 export { PostgresExecutionAuditLogRepository } from "./stores/postgres-execution-audit-log.repository.js";
 export { PostgresCostLedgerRepository } from "./stores/postgres-cost-ledger.repository.js";

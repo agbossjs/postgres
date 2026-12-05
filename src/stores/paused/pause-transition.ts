@@ -3,6 +3,7 @@ import { assertPauseInstants, type PauseTransition } from "@agboss/core/stores";
 import type pg from "pg";
 import { firstRowOf, type Queryable } from "../../connection/query.js";
 import { inPoolTransaction } from "../../connection/transaction.js";
+import { guardedPause } from "../actors/pause-actors.js";
 import { escapedJsonOf } from "../nul-escape.js";
 import { pollColumnsOf } from "./pause-poll-columns.js";
 import { appendNotices } from "./pause-notice-rows.js";
@@ -41,7 +42,7 @@ const WRITE = `UPDATE agboss_pauses SET status = $4, resolved_at = $5::timestamp
     expires_at = $6::timestamptz, remind_at = $7::timestamptz, record = $8::jsonb,
     next_poll_at = $9::timestamptz, poll_claimed_until = $10::timestamptz,
     poll_claim_token = $11::text, poll_attempts = $12::integer,
-    poll_consecutive_failures = $13::integer, last_polled_at = $14::timestamptz
+    poll_consecutive_failures = $13::integer, last_polled_at = $14::timestamptz, actor_ids = $15::text[]
   WHERE tenant_id = $1 AND pause_id = $2 AND status = $3 RETURNING record`;
 
 /** The pause as the transition left it, `Date`s bound as `timestamptz`, the record as its own JSON text. */
@@ -51,6 +52,7 @@ export async function writtenPause(
   after: PauseRecord,
 ): Promise<PauseRecord | undefined> {
   assertPauseInstants(after);
+  const guarded = await guardedPause(database, after);
   const row = await firstRowOf(database, WRITE, [
     before.tenantId,
     before.pauseId,
@@ -59,18 +61,20 @@ export async function writtenPause(
     after.resolvedAt ?? null,
     after.expiresAt ?? null,
     after.remindAt ?? null,
-    escapedJsonOf(after),
+    escapedJsonOf(guarded.pause),
     ...pollColumnsOf(after),
+    [...guarded.ids],
   ]);
   return row === undefined ? undefined : recordOfRow(row);
 }
 
 /** The replacement's row: `Pending`, its deadline and reminder columns mirroring its record. */
 async function insertedPause(database: Queryable, made: PauseRecord): Promise<PauseRecord> {
+  const guarded = await guardedPause(database, made);
   const row = await firstRowOf(
     database,
     `INSERT INTO agboss_pauses (tenant_id, pause_id, step_key, root_execution_id, status,
-       expires_at, remind_at, record) VALUES ($1, $2, $3, $4, 'pending', $5, $6, $7::jsonb)
+       expires_at, remind_at, record, actor_ids) VALUES ($1, $2, $3, $4, 'pending', $5, $6, $7::jsonb, $8::text[])
      RETURNING record`,
     [
       made.tenantId,
@@ -79,7 +83,8 @@ async function insertedPause(database: Queryable, made: PauseRecord): Promise<Pa
       made.rootExecutionId,
       made.expiresAt ?? null,
       made.remindAt ?? null,
-      escapedJsonOf(made),
+      escapedJsonOf(guarded.pause),
+      [...guarded.ids],
     ],
   );
   return recordOfRow(row);

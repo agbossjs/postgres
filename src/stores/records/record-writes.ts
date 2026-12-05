@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import type pg from "pg";
-import { assertPauseAnswerInstants, type StatusContext } from "@agboss/core/stores";
+import { ActorShape, assertPauseAnswerInstants, type StatusContext } from "@agboss/core/stores";
+import { guardedValue } from "../actors/postgres-actors.js";
 import { inPoolTransaction } from "../../connection/transaction.js";
 import { appendRecordStatus } from "../status-log.js";
 import type { NewThread, NewTurn, PauseAnswerRecord, Turn } from "@agboss/core";
@@ -145,24 +146,26 @@ const INSERT = `INSERT INTO agboss_execution_records (id, run_id, tenant_id, thr
 
 /** Keeps a resolved pause once per tenant and step key (a second save is ignored). */
 export async function savePauseAnswer(
-  database: Queryable,
+  pool: pg.Pool,
   tenantId: string,
   rootExecutionId: string,
   answer: PauseAnswerRecord,
 ): Promise<void> {
   assertPauseAnswerInstants(answer);
-  await changesOf(
-    database,
-    `INSERT INTO agboss_pause_answers (tenant_id, root_execution_id, step_key, asked_at, record)
-     VALUES ($1, $2, $3, $4, $5) ON CONFLICT (tenant_id, root_execution_id, step_key) DO NOTHING`,
-    [
-      tenantId,
-      rootExecutionId,
-      answer.step.idempotencyKey,
-      answer.askedAt.toISOString(),
-      JSON.stringify(answer),
-    ],
-  );
+  // one transaction: the write guard reads the tenant's rewrites in it (agbossjs/agboss#1471)
+  await inPoolTransaction(pool, async (client) => {
+    const guarded = await guardedValue(client, tenantId, ActorShape.AnswerRecord, answer);
+    await changesOf(
+      client,
+      `INSERT INTO agboss_pause_answers (tenant_id, root_execution_id, step_key, asked_at, record, actor_ids)
+       VALUES ($1, $2, $3, $4, $5, $6::text[])
+       ON CONFLICT (tenant_id, root_execution_id, step_key) DO NOTHING`,
+      [
+        ...[tenantId, rootExecutionId, answer.step.idempotencyKey, answer.askedAt.toISOString()],
+        ...[JSON.stringify(guarded.value), [...guarded.ids]],
+      ],
+    );
+  });
 }
 
 /**
@@ -171,25 +174,25 @@ export async function savePauseAnswer(
  * it is ignored, so in either order the entry says *not taken*.
  */
 export async function markPauseAnswerNotTaken(
-  database: Queryable,
+  pool: pg.Pool,
   tenantId: string,
   rootExecutionId: string,
   answer: PauseAnswerRecord,
 ): Promise<void> {
   assertPauseAnswerInstants(answer);
-  await changesOf(
-    database,
-    `INSERT INTO agboss_pause_answers (tenant_id, root_execution_id, step_key, asked_at, record)
-     VALUES ($1, $2, $3, $4, $5) ON CONFLICT (tenant_id, root_execution_id, step_key)
-     DO UPDATE SET record = EXCLUDED.record`,
-    [
-      tenantId,
-      rootExecutionId,
-      answer.step.idempotencyKey,
-      answer.askedAt.toISOString(),
-      JSON.stringify(answer),
-    ],
-  );
+  await inPoolTransaction(pool, async (client) => {
+    const guarded = await guardedValue(client, tenantId, ActorShape.AnswerRecord, answer);
+    await changesOf(
+      client,
+      `INSERT INTO agboss_pause_answers (tenant_id, root_execution_id, step_key, asked_at, record, actor_ids)
+       VALUES ($1, $2, $3, $4, $5, $6::text[]) ON CONFLICT (tenant_id, root_execution_id, step_key)
+       DO UPDATE SET record = EXCLUDED.record, actor_ids = EXCLUDED.actor_ids`,
+      [
+        ...[tenantId, rootExecutionId, answer.step.idempotencyKey, answer.askedAt.toISOString()],
+        ...[JSON.stringify(guarded.value), [...guarded.ids]],
+      ],
+    );
+  });
 }
 
 /** The stored JSON of a tree's resolved pauses, in the order asked (ties in the order kept). */

@@ -3,6 +3,7 @@ import pg from "pg";
 import { z } from "zod";
 import { migrationsIn } from "../migrations/files.js";
 import { PostgresConnectionClosedError, PostgresSettingsError } from "../errors.js";
+import { PostgresActors } from "../stores/actors/postgres-actors.js";
 import { trackedClientOf } from "./tracked-client.js";
 import { requiredTransaction } from "./ambient.js";
 import { once } from "./once.js";
@@ -101,6 +102,8 @@ export function listenerOf(
 export class PostgresConnection implements OnInit, OnDestroy, OnAbandon {
   /** The instance's pool: every store's statements, every transaction's connection. */
   readonly pool: pg.Pool;
+  /** The actor machinery of the connection (agbossjs/agboss#1471): the key ring the stores' write guard works under. */
+  readonly actors = new PostgresActors();
   readonly #settings: PostgresConnectionSettings;
   readonly #schema: () => Promise<string>;
   /** The pool's clients, from their making to their end (even one still connecting): what `onDestroy` drops by force. */
@@ -119,7 +122,7 @@ export class PostgresConnection implements OnInit, OnDestroy, OnAbandon {
     // (agbossjs/agboss#928: its failures are read as store errors)
     const options = {
       ...poolOptionsOf(this.#settings),
-      Client: trackedClientOf(this.#clients, TimedClient),
+      Client: trackedClientOf(this.#clients, TimedClient, this.actors),
     };
     this.pool = timedPool(new pg.Pool(options));
     // an idle connection that fails leaves the pool by itself; the next statement opens a new one,

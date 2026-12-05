@@ -1,3 +1,5 @@
+import { anonymising, bindingKeyring } from "./actors/actor-members.js";
+import { ANSWERS_ACTORS, TRANSITIONS_ACTORS } from "./actors/anonymise.js";
 import { erasingOn } from "./erasure/erase-by-map.js";
 import type { DataMap } from "@agboss/core";
 import { EXECUTION_RECORD_DATA_MAP } from "./data-maps/record-maps.js";
@@ -9,6 +11,7 @@ import {
   IdGenerator,
   Injectable,
   type BuildStore,
+  type ErasureReach,
   type NewSummary,
   type NewThread,
   type NewTurn,
@@ -34,6 +37,7 @@ import { completeUnlessInterrupted } from "./records/record-interrupt.js";
 import * as memories from "./records/record-memory.js";
 import * as reads from "./records/record-reads.js";
 import * as writes from "./records/record-writes.js";
+import { reachedRuns } from "./records/record-reach.js";
 import { deleteIdleThreads, newIdleCursors } from "./records/record-idle.js";
 import { forgottenStatus, historyOf } from "./status-log.js";
 
@@ -60,6 +64,15 @@ export class PostgresExecutionRecordRepository extends ExecutionRecordRepository
   /** Executes the data map's erasure for the scope (agbossjs/agboss#1471, ADR-0037). */
   readonly eraseData = erasingOn(() => this.connection.pool, EXECUTION_RECORD_DATA_MAP);
 
+  /** The key the write guard works under (agbossjs/agboss#1471). */
+  readonly bindActorKeyring = bindingKeyring(() => this.connection);
+
+  /** Replaces the actor in the pause answers and the thread status history, found by the `actor_ids` index. */
+  readonly anonymiseActor = anonymising(
+    () => this.connection,
+    [ANSWERS_ACTORS, TRANSITIONS_ACTORS],
+  );
+
   constructor(
     private readonly connection: PostgresConnection,
     private readonly clock: Clock,
@@ -75,6 +88,13 @@ export class PostgresExecutionRecordRepository extends ExecutionRecordRepository
 
   ping(): Promise<void> {
     return this.connection.ping();
+  }
+
+  /** The runs the scope reaches through the thread and record tables (agbossjs/agboss#1471): trees whose fence row has no keys. */
+  reachOfScope(
+    ...[scope, page]: Parameters<ErasureReach["reachOfScope"]>
+  ): ReturnType<ErasureReach["reachOfScope"]> {
+    return reachedRuns(this.connection.pool, scope, page);
   }
 
   /**

@@ -1,3 +1,5 @@
+import { anonymising, bindingKeyring } from "./actors/actor-members.js";
+import { HISTORY_ACTORS } from "./actors/anonymise.js";
 import { erasingOn } from "./erasure/erase-by-map.js";
 import type { DataMap } from "@agboss/core";
 import { EXECUTION_HISTORY_DATA_MAP } from "./data-maps/record-maps.js";
@@ -10,6 +12,7 @@ import {
 } from "@agboss/core";
 import {
   compactedRecordOf,
+  ActorShape,
   endedStatuses,
   historyCursorOf,
   startedMillisecondsOf,
@@ -20,6 +23,7 @@ import { z } from "zod";
 import { PostgresConnection } from "../connection/postgres-connection.js";
 import { changesOf, firstRowOf, rowsOf, type Parameters } from "../connection/query.js";
 import { inLongTransaction, inPoolTransaction } from "../connection/transaction.js";
+import { guardedValue } from "./actors/postgres-actors.js";
 import { historyRecordOf } from "./history/history-rows.js";
 import { searchStatementOf } from "./history/history-search.js";
 import {
@@ -65,6 +69,12 @@ export class PostgresExecutionHistoryRepository extends ExecutionHistoryReposito
   /** Executes the data map's erasure for the scope (agbossjs/agboss#1471, ADR-0037). */
   readonly eraseData = erasingOn(() => this.connection.pool, EXECUTION_HISTORY_DATA_MAP);
 
+  /** The key the write guard works under (agbossjs/agboss#1471). */
+  readonly bindActorKeyring = bindingKeyring(() => this.connection);
+
+  /** Replaces the actor in the kept pauses of the records, found by the `actor_ids` index. */
+  readonly anonymiseActor = anonymising(() => this.connection, [HISTORY_ACTORS]);
+
   constructor(private readonly connection: PostgresConnection) {
     super();
   }
@@ -74,8 +84,13 @@ export class PostgresExecutionHistoryRepository extends ExecutionHistoryReposito
   }
 
   async save(record: ExecutionHistoryRecord): Promise<void> {
-    // the parameters are built first: a start that is no instant is a RangeError before any statement
-    await changesOf(this.connection.pool, SAVE, saveParametersOf(record));
+    // a start that is no instant is a RangeError before any statement
+    saveParametersOf(record, []);
+    // one transaction: the write guard reads the tenant's rewrites in it (agbossjs/agboss#1471)
+    await inPoolTransaction(this.connection.pool, async (client) => {
+      const guarded = await guardedValue(client, record.tenantId, ActorShape.History, record);
+      await changesOf(client, SAVE, saveParametersOf(guarded.value, guarded.ids));
+    });
   }
 
   async appendFeedback(

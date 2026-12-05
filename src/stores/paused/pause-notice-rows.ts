@@ -8,7 +8,9 @@ import {
 } from "@agboss/core/stores";
 import { z } from "zod";
 import { changesOf, type Queryable } from "../../connection/query.js";
+import { guardedWrite } from "../actors/postgres-actors.js";
 import { escapedJsonOf, unescapedJson } from "../nul-escape.js";
+import { ActorShape } from "@agboss/core/stores";
 
 /**
  * The mailboxes of `PostgresPausedExecutionRepository` (agbossjs/agboss#935): one row per (tenant,
@@ -121,17 +123,37 @@ export function mailboxOf(row: StoredMailbox): PauseMailbox {
   };
 }
 
-/** The planned notices of each recipient, numbered from 1, the first one's time the mailbox's head. */
-function payloadOf(planned: readonly PlannedNotice[]): string {
+/**
+ * The planned notices of each recipient, numbered from 1, the first one's time the mailbox's head — each recipient's list
+ * mapped by the actor write guard (an anonymised actor never comes back under its id in a notice, agbossjs/agboss#1471)
+ * with the actor ids it names, for the mailbox's `actor_ids`.
+ */
+async function payloadOf(
+  database: Queryable,
+  tenantId: string,
+  planned: readonly PlannedNotice[],
+): Promise<string> {
   const byRecipient = new Map<string, { readonly at: Date; readonly ones: PlannedNotice[] }>();
   for (const one of planned) {
     const group = byRecipient.get(one.recipient) ?? { at: one.at, ones: [] };
     group.ones.push(one);
     byRecipient.set(one.recipient, group);
   }
-  const rows = [...byRecipient].map(([recipient, { at, ones }]) => {
-    const notices = escapedJsonOf(ones.map((one, index) => ({ ...one.notice, seq: index + 1 })));
-    return `{"recipient":${JSON.stringify(recipient)},"at":${JSON.stringify(at.toISOString())},"notices":${notices}}`;
+  const groups = [...byRecipient];
+  // each group's notices by their shape and its recipient — an actor id too — as an id
+  const guarded = await guardedWrite(
+    database,
+    tenantId,
+    groups.flatMap(([recipient, { ones }]) => [
+      [ActorShape.Notices, ones.map((one, index) => ({ ...one.notice, seq: index + 1 }))],
+      [ActorShape.Transition, recipient],
+    ]),
+  );
+  const rows = groups.map(([, { at }], index) => {
+    const notices = guarded[index * 2];
+    const recipient = guarded[index * 2 + 1];
+    const ids = [...new Set([...(notices?.ids ?? []), ...(recipient?.ids ?? [])])];
+    return `{"recipient":${JSON.stringify(recipient?.value)},"at":${JSON.stringify(at.toISOString())},"notices":${escapedJsonOf(notices?.value)},"actor_ids":${JSON.stringify(ids)}}`;
   });
   return `[${rows.join(",")}]`;
 }
@@ -142,29 +164,31 @@ function payloadOf(planned: readonly PlannedNotice[]): string {
  * mailbox due now; behind an undelivered head neither changes. With `onceKind`, nothing is written
  * when any mailbox of the pause already has a notice of that kind. Returns the mailboxes written.
  */
-export function appendNotices(
+export async function appendNotices(
   database: Queryable,
   tenantId: string,
   pauseId: string,
   planned: readonly PlannedNotice[],
   onceKind?: PauseNoticeKind,
 ): Promise<number> {
-  if (planned.length === 0) return Promise.resolve(0);
+  if (planned.length === 0) return 0;
   const idle = "agboss_pause_notices.delivered = jsonb_array_length(agboss_pause_notices.notices)";
   return changesOf(
     database,
     `INSERT INTO agboss_pause_notices (tenant_id, pause_id, recipient, notices, delivered, attempts,
-       next_attempt_at, head_written_at, is_dead)
-     SELECT $1, $2, r.recipient, r.notices, 0, 0, r.at, r.at, false
-     FROM jsonb_to_recordset($3::jsonb) AS r(recipient text, at timestamptz, notices jsonb)
+       next_attempt_at, head_written_at, is_dead, actor_ids)
+     SELECT $1, $2, r.recipient, r.notices, 0, 0, r.at, r.at, false,
+       ARRAY(SELECT jsonb_array_elements_text(r.actor_ids))
+     FROM jsonb_to_recordset($3::jsonb) AS r(recipient text, at timestamptz, notices jsonb, actor_ids jsonb)
      WHERE $4::text IS NULL OR NOT EXISTS (SELECT 1 FROM agboss_pause_notices n
        WHERE n.notices @> jsonb_build_array(jsonb_build_object('kind', $4::text)) ${OF_THIS_PAUSE})
      ON CONFLICT (tenant_id, pause_id, recipient) DO UPDATE SET
        notices = agboss_pause_notices.notices || (SELECT jsonb_agg(e || jsonb_build_object('seq',
          jsonb_array_length(agboss_pause_notices.notices) + o) ORDER BY o)
          FROM jsonb_array_elements(EXCLUDED.notices) WITH ORDINALITY AS t(e, o)),
+       actor_ids = ARRAY(SELECT DISTINCT unnest(agboss_pause_notices.actor_ids || EXCLUDED.actor_ids)),
        next_attempt_at = CASE WHEN ${idle} THEN EXCLUDED.next_attempt_at
          ELSE agboss_pause_notices.next_attempt_at END ${NEW_HEAD(idle)}`,
-    [tenantId, pauseId, payloadOf(planned), onceKind ?? null],
+    [tenantId, pauseId, await payloadOf(database, tenantId, planned), onceKind ?? null],
   );
 }

@@ -12,6 +12,7 @@ import {
 import type pg from "pg";
 import { firstRowOf, changesOf } from "../../connection/query.js";
 import { inPoolTransaction } from "../../connection/transaction.js";
+import { guardedPause } from "../actors/pause-actors.js";
 import { escapedJsonOf } from "../nul-escape.js";
 import { appendNotices } from "./pause-notice-rows.js";
 import { pollColumnsOf } from "./pause-poll-columns.js";
@@ -77,14 +78,18 @@ export class PauseTimerChanges {
       const before = recordOfRow(read);
       if (!before.isSent) {
         const sent = markSentChange(before, recipients, externalRef, nextPollAt);
+        const guarded = await guardedPause(database, sent.pause);
         const changed = await changesOf(
           database,
           `UPDATE agboss_pauses SET record = $3::jsonb, next_poll_at = $4::timestamptz,
              poll_claimed_until = $5::timestamptz, poll_claim_token = $6::text,
              poll_attempts = $7::integer, poll_consecutive_failures = $8::integer,
-             last_polled_at = $9::timestamptz
+             last_polled_at = $9::timestamptz, actor_ids = $10::text[]
            WHERE tenant_id = $1 AND pause_id = $2`,
-          [tenantId, pauseId, escapedJsonOf(sent.pause), ...pollColumnsOf(sent.pause)],
+          [
+            ...[tenantId, pauseId, escapedJsonOf(guarded.pause), ...pollColumnsOf(sent.pause)],
+            [...guarded.ids],
+          ],
         );
         // read first under the row lock: any other count is damage, as in the core's SQLite store
         if (changed !== 1) throw new Error(missed({ tenantId, pauseId }));

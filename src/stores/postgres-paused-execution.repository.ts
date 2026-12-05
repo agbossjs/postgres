@@ -1,3 +1,5 @@
+import { anonymising, bindingKeyring, openingPauses } from "./actors/actor-members.js";
+import { NOTICES_ACTORS, PAUSED_RUNS_ACTORS, PAUSES_ACTORS } from "./actors/anonymise.js";
 import { erasingOn } from "./erasure/erase-by-map.js";
 import type { DataMap } from "@agboss/core";
 import { PAUSED_EXECUTION_DATA_MAP } from "./data-maps/pause-maps.js";
@@ -38,6 +40,18 @@ export class PostgresPausedExecutionRepository extends PostgresPausePollReposito
 
   /** Executes the data map's erasure for the scope (agbossjs/agboss#1471, ADR-0037). */
   readonly eraseData = erasingOn(() => this.connection.pool, PAUSED_EXECUTION_DATA_MAP);
+
+  /** The key the write guard works under (agbossjs/agboss#1471). */
+  readonly bindActorKeyring = bindingKeyring(() => this.connection);
+
+  /** Replaces the actor in the pauses, their mailboxes and the paused runs, found by the `actor_ids` index. */
+  readonly anonymiseActor = anonymising(
+    () => this.connection,
+    [PAUSES_ACTORS, NOTICES_ACTORS, PAUSED_RUNS_ACTORS],
+  );
+
+  /** The pending pauses assigned to an actor, and whether it is their one assignee. */
+  readonly openPausesOf = openingPauses(() => this.connection);
 
   markSentByTenantIdAndPauseId(
     tenantId: string,

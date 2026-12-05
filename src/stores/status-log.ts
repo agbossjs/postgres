@@ -4,7 +4,8 @@ import {
   type NewStatusTransition,
   type ThreadStatusTransition,
 } from "@agboss/core";
-import type { StatusContext } from "@agboss/core/stores";
+import { ActorShape, type StatusContext } from "@agboss/core/stores";
+import { guardedValue } from "./actors/postgres-actors.js";
 import type { PoolClient } from "pg";
 import { z } from "zod";
 import { changesOf, firstRowOf, rowsOf } from "../connection/query.js";
@@ -165,21 +166,27 @@ export async function appendStatus(
   await firstRowOf(client, LOCK_THREAD, [JSON.stringify([next.tenantId, next.threadId])]);
   const written = transitionOf(next, await lastOf(client, next), at);
   if (written === undefined) return undefined;
+  // the actor of the change as the write guard keeps it: an anonymised actor never comes back under its id (#1471)
+  const actor =
+    written.actor === undefined
+      ? undefined
+      : await guardedValue(client, written.tenantId, ActorShape.Transition, written.actor);
   await changesOf(
     client,
     `INSERT INTO agboss_thread_status_transitions (tenant_id, thread_id, seq, from_status,
-       to_status, trigger, reason, actor, lease_token, at)
-     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)`,
+       to_status, trigger, reason, actor, lease_token, at, actor_ids)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11::text[])`,
     [
       ...[written.tenantId, written.threadId, written.seq, written.fromStatus],
       ...[written.toStatus, written.trigger],
       written.reason === undefined ? null : escapedText(written.reason),
-      written.actor === undefined ? null : escapedText(written.actor),
+      actor === undefined ? null : escapedText(actor.value),
       written.leaseToken ?? null,
       written.at,
+      [...(actor?.ids ?? [])],
     ],
   );
-  return written;
+  return actor === undefined ? written : { ...written, actor: actor.value };
 }
 
 /**

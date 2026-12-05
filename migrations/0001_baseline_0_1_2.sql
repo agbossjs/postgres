@@ -564,6 +564,7 @@ CREATE TABLE IF NOT EXISTS agboss_threads (
     is_swept boolean DEFAULT false NOT NULL,
     CONSTRAINT agboss_threads_pkey PRIMARY KEY (tenant_id, id)
 );
+CREATE INDEX IF NOT EXISTS agboss_threads_by_owner ON agboss_threads (tenant_id, owner, id) WHERE (owner IS NOT NULL);
 CREATE INDEX IF NOT EXISTS agboss_threads_idle ON agboss_threads (workflow, last_active_at, tenant_id COLLATE "C", id COLLATE "C") WHERE (NOT is_swept);
 
 CREATE TABLE IF NOT EXISTS agboss_execution_records (
@@ -591,6 +592,7 @@ CREATE TABLE IF NOT EXISTS agboss_execution_records (
     CONSTRAINT agboss_execution_records_tenant_id_thread_id_fkey FOREIGN KEY (tenant_id, thread_id) REFERENCES agboss_threads(tenant_id, id)
 );
 CREATE INDEX IF NOT EXISTS agboss_execution_records_by_run ON agboss_execution_records (tenant_id, run_id);
+CREATE INDEX IF NOT EXISTS agboss_execution_records_by_thread_run ON agboss_execution_records (tenant_id, thread_id, (run_id COLLATE "C")) WHERE (run_id IS NOT NULL);
 CREATE INDEX IF NOT EXISTS agboss_execution_records_by_status ON agboss_execution_records (status, seq);
 CREATE INDEX IF NOT EXISTS agboss_execution_records_by_thread ON agboss_execution_records (tenant_id, thread_id, seq);
 CREATE INDEX IF NOT EXISTS agboss_execution_records_by_version ON agboss_execution_records (workflow, prompt_version, seq);
