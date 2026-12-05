@@ -19,7 +19,7 @@ import { A2ATaskRecord } from '@agboss/core/stores';
 import { A2ATaskRepository } from '@agboss/core/stores';
 import { A2ATaskSave } from '@agboss/core/stores';
 import { A2ATaskStatus } from '@agboss/core/stores';
-import type { ActorRewriteRecord } from '@agboss/core';
+import { ActorRewriteRecord } from '@agboss/core';
 import { AGBossError } from '@agboss/core';
 import { ApplicationContext } from '@agboss/core';
 import { BaseCheckpointSaver } from '@langchain/langgraph-checkpoint';
@@ -49,8 +49,11 @@ import { EffectKey } from '@agboss/core/stores';
 import { EndedTree } from '@agboss/core/stores';
 import { EndedTree as EndedTree_2 } from '@agboss/core';
 import type { EnvRef } from '@agboss/core';
-import type { ErasureCancelOutcome } from '@agboss/core';
-import type { ErasureJob } from '@agboss/core';
+import { ErasureCancelOutcome } from '@agboss/core';
+import { ErasureJob } from '@agboss/core';
+import { ErasureOpen } from '@agboss/core';
+import { ErasureScope } from '@agboss/core';
+import { ErasureStatus } from '@agboss/core';
 import { ExecutionAnomalyMark } from '@agboss/core';
 import { ExecutionAuditEventRecord } from '@agboss/core';
 import { ExecutionAuditLogRepository } from '@agboss/core';
@@ -58,7 +61,6 @@ import { ExecutionFeedbackEntry } from '@agboss/core';
 import { ExecutionHistoryRecord } from '@agboss/core';
 import { ExecutionHistoryRepository } from '@agboss/core';
 import { ExecutionHistorySearch } from '@agboss/core/stores';
-import { ExecutionIdentity } from '@agboss/core';
 import { ExecutionLease } from '@agboss/core/stores';
 import { ExecutionLease as ExecutionLease_2 } from '@agboss/core';
 import { ExecutionLeaseRepository } from '@agboss/core/stores';
@@ -136,7 +138,7 @@ import { RateLimitRepository } from '@agboss/core';
 import { ResolvedSettings } from '@agboss/core/stores';
 import type { RunnableConfig } from '@langchain/core/runnables';
 import { SchemaSetup } from '@agboss/core/stores';
-import type { ScopedTreePage } from '@agboss/core';
+import { ScopedTreePage } from '@agboss/core';
 import type { SecretRef } from '@agboss/core';
 import type { SetAsideMailbox } from '@agboss/core/stores';
 import { StatusContext } from '@agboss/core/stores';
@@ -146,6 +148,7 @@ import { StoreDescriptor } from '@agboss/core';
 import { StoreDescriptor as StoreDescriptor_2 } from '@agboss/core/stores';
 import { Summary } from '@agboss/core';
 import { ThreadStatusTransition } from '@agboss/core';
+import { TreeKeys } from '@agboss/core';
 import type { TreeMarks } from '@agboss/core';
 import { Turn } from '@agboss/core';
 import { TurnOutcome } from '@agboss/core';
@@ -358,23 +361,31 @@ export abstract class PostgresErasureLeases extends PostgresLeaseMarks {
     // (undocumented)
     actorRewriteOf(): Promise<ActorRewriteRecord | undefined>;
     // (undocumented)
-    cancelErasure(): Promise<ErasureCancelOutcome>;
+    cancelErasure(jobId: string): Promise<ErasureCancelOutcome>;
     // (undocumented)
-    claimErasure(): Promise<ErasureJob | undefined>;
+    claimErasure(jobId: string, duration: Milliseconds): Promise<ErasureJob | undefined>;
     // (undocumented)
-    erasureJobOf(): Promise<ErasureJob | undefined>;
+    claimExecutionId(identity: Parameters<PostgresLeaseMarks["claimExecutionId"]>[0]): Promise<boolean>;
     // (undocumented)
-    finishErasure(): Promise<boolean>;
+    erasureJobOf(jobId: string): Promise<ErasureJob | undefined>;
     // (undocumented)
-    markErased(): Promise<boolean>;
+    finishErasure(job: ErasureJob, report: string): Promise<boolean>;
     // (undocumented)
-    openErasure(): Promise<ErasureJob>;
+    markErased(tree: ExecutionTree_2 & Pick<TreeKeys, "ownerId" | "threadId">): Promise<boolean>;
     // (undocumented)
-    saveErasureState(): Promise<boolean>;
+    openErasure(request: ErasureOpen): Promise<ErasureJob>;
     // (undocumented)
-    treesOfScope(): Promise<ScopedTreePage>;
+    saveErasureState(job: ErasureJob, next: {
+        readonly status: ErasureStatus;
+        readonly state: string;
+    }, duration: Milliseconds): Promise<boolean>;
     // (undocumented)
-    unfinishedErasures(): Promise<readonly ErasureJob[]>;
+    treesOfScope(scope: ErasureScope, page: {
+        readonly after?: string | undefined;
+        readonly limit: number;
+    }): Promise<ScopedTreePage>;
+    // (undocumented)
+    unfinishedErasures(limit: number): Promise<readonly ErasureJob[]>;
 }
 
 // @public (undocumented)
@@ -420,8 +431,6 @@ export class PostgresExecutionLeaseRepository extends PostgresErasureLeases {
     constructor(connection: PostgresConnection, clock: StoreClock, applicationContext: ApplicationContext);
     // (undocumented)
     acquire(tenantId: string, rootExecutionId: string, duration: Milliseconds): Promise<ExecutionLease_2 | undefined>;
-    // (undocumented)
-    claimExecutionId(identity: ExecutionIdentity): Promise<boolean>;
     // (undocumented)
     ping(): Promise<void>;
     // (undocumented)
@@ -953,6 +962,7 @@ export type StepIndexResult = "built" | "present" | "skipped";
 // src/stores/postgres-cost-ledger.repository.ts - (ae-undocumented) Missing documentation for "deleteByMadeAtBefore".
 // src/stores/postgres-cost-ledger.repository.ts - (ae-undocumented) Missing documentation for "findLimitByAccount".
 // src/stores/postgres-cost-ledger.repository.ts - (ae-undocumented) Missing documentation for "saveLimit".
+// src/stores/postgres-erasure-leases.repository.ts - (ae-undocumented) Missing documentation for "claimExecutionId".
 // src/stores/postgres-erasure-leases.repository.ts - (ae-undocumented) Missing documentation for "openErasure".
 // src/stores/postgres-erasure-leases.repository.ts - (ae-undocumented) Missing documentation for "actorRewriteOf".
 // src/stores/postgres-erasure-leases.repository.ts - (ae-undocumented) Missing documentation for "erasureJobOf".
@@ -978,7 +988,6 @@ export type StepIndexResult = "built" | "present" | "skipped";
 // src/stores/postgres-execution-history.repository.ts - (ae-undocumented) Missing documentation for "findAllByTenantIdAndThreadId".
 // src/stores/postgres-execution-history.repository.ts - (ae-undocumented) Missing documentation for "query".
 // src/stores/postgres-execution-lease.repository.ts - (ae-undocumented) Missing documentation for "ping".
-// src/stores/postgres-execution-lease.repository.ts - (ae-undocumented) Missing documentation for "claimExecutionId".
 // src/stores/postgres-execution-lease.repository.ts - (ae-undocumented) Missing documentation for "acquire".
 // src/stores/postgres-execution-lease.repository.ts - (ae-undocumented) Missing documentation for "renew".
 // src/stores/postgres-execution-lease.repository.ts - (ae-undocumented) Missing documentation for "release".

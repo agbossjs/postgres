@@ -150,6 +150,13 @@ export const SHARDS = {
       "tests/stores/{execution-record*,minted-thread,pause-answer-text}.test.ts",
     ],
   },
+  // the erasure state of the lease store (agbossjs/agboss#1471): the job's epoch and lease (one conditional UPDATE each), the
+  // block a claim of an execution id reads under the tenant's lock, the trees of a scope, the irreversible erased_at
+  "erasure-state": {
+    timeoutMS: 120_000,
+    mutate: ["src/stores/postgres-erasure-leases.repository.ts", "src/stores/erasure/*.ts"],
+    tests: [CONFORMANCE, "tests/stores/erasure-*.test.ts"],
+  },
   // the execution history (agbossjs/agboss#1030, #865): the save that keeps the stored row's feedback,
   // anomalies and first start, the atomic append of feedback and of one anomaly mark per code, the
   // payload compaction that never strips a row with either, and the keyset of the filtered query
@@ -228,8 +235,6 @@ export const NON_SHARDED_SRC = new Set([
   "src/redaction.ts",
   // No compare-and-set, claim or once-only write in these: the audit log is an append-only `INSERT` read
   // back in the order of its time and its identity; the history's row reader only parses what a row holds
-  // the erasure state of the lease store is not written yet (agbossjs/postgres#92): every call refuses, nothing to mutate
-  "src/stores/postgres-erasure-leases.repository.ts",
   "src/stores/postgres-execution-audit-log.repository.ts",
   "src/stores/audit-log/audit-event-rows.ts",
   "src/stores/history/history-rows.ts",

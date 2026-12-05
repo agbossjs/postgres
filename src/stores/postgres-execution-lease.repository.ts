@@ -2,7 +2,6 @@ import {
   ApplicationContext,
   Injectable,
   StoreClock,
-  type ExecutionIdentity,
   type ExecutionLease,
   type StoreDescriptor,
 } from "@agboss/core";
@@ -149,21 +148,6 @@ const ReclaimedRow = z.object({
 
 const RenewedRow = z.object({ remaining: z.number() });
 
-/**
- * Keeps a new execution's id (agbossjs/agboss#591): one insert-if-absent on the id's primary key —
- * of concurrent inserts of one id, on any connection, exactly one makes the row (the others wait for
- * it and do nothing); a row is never removed.
- */
-/**
- * The only conflict the insert ignores is the id's own: a violation of another unique key is an
- * error, not an id claimed by no one. A constant of its own, so the mutation shard drops it
- * (agbossjs/agboss#1327).
- */
-const ID_KEY = "(execution_id)";
-
-const SAVE_EXECUTION_ID = `INSERT INTO agboss_execution_ids (execution_id, tenant_id)
-  VALUES ($1, $2) ON CONFLICT ${ID_KEY} DO NOTHING`;
-
 /** A lease's time left as the store answered it (never below 0). */
 const remainingOf = (value: number): Milliseconds => Math.max(0, value) as Milliseconds;
 
@@ -209,11 +193,6 @@ export class PostgresExecutionLeaseRepository extends PostgresErasureLeases {
 
   ping(): Promise<void> {
     return this.connection.ping();
-  }
-
-  async claimExecutionId(identity: ExecutionIdentity): Promise<boolean> {
-    const parameters = [identity.executionId, identity.tenantId];
-    return (await changesOf(this.connection.pool, SAVE_EXECUTION_ID, parameters)) === 1;
   }
 
   async acquire(

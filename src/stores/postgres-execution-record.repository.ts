@@ -31,7 +31,7 @@ import { completeUnlessInterrupted } from "./records/record-interrupt.js";
 import * as memories from "./records/record-memory.js";
 import * as reads from "./records/record-reads.js";
 import * as writes from "./records/record-writes.js";
-import { deleteIdleThreads } from "./records/record-idle.js";
+import { deleteIdleThreads, newIdleCursors } from "./records/record-idle.js";
 import { forgottenStatus, historyOf } from "./status-log.js";
 
 /** How many minted ids a new thread tries before it gives up (agbossjs/agboss#550). */
@@ -58,6 +58,8 @@ export class PostgresExecutionRecordRepository extends ExecutionRecordRepository
     this.#builds = postgresBuildStore(() => connection.pool, clock);
   }
   readonly #builds: BuildStore;
+  /** Where the last look of each workflow's idle sweep stopped (agbossjs/agboss#1303c). */
+  readonly #idleCursors = newIdleCursors();
 
   ping(): Promise<void> {
     return this.connection.ping();
@@ -126,7 +128,7 @@ export class PostgresExecutionRecordRepository extends ExecutionRecordRepository
     return forgottenStatus(this.connection.pool, { tenantId, threadId });
   }
   deleteIdleThreads(cutoffs: ReadonlyMap<string, Date>, isEnded: EndedTree): Promise<number> {
-    return deleteIdleThreads(this.connection.pool, cutoffs, isEnded);
+    return deleteIdleThreads(this.connection.pool, cutoffs, isEnded, this.#idleCursors);
   }
   lastTurns(tenantId: string, threadId: string, limit: number): Promise<Turn[]> {
     return reads.lastRecordsOf(this.connection.pool, tenantId, threadId, limit);

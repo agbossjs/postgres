@@ -213,8 +213,47 @@ CREATE INDEX IF NOT EXISTS agboss_execution_history_by_thread ON agboss_executio
 CREATE TABLE IF NOT EXISTS agboss_execution_ids (
     execution_id text NOT NULL COLLATE pg_catalog."C",
     tenant_id text NOT NULL,
+    -- the root of the tree the id belongs to (its own id for a root): an erasure of a tenant finds a tree no fence row names
+    root_execution_id text NOT NULL COLLATE pg_catalog."C",
     CONSTRAINT agboss_execution_ids_pkey PRIMARY KEY (execution_id)
 );
+CREATE INDEX IF NOT EXISTS agboss_execution_ids_by_root ON agboss_execution_ids (tenant_id, root_execution_id);
+
+-- The erasure of a tenant, an owner or a thread (agbossjs/agboss#1471, ADR-0037): a durable job per request (one unfinished
+-- job per selector) with the runner's epoch and lease, and the block an unfinished scope holds: a start with its keys
+-- is refused while one exists. An actor's request names its actor only by a one-way hash (actor_hash), never by the id.
+CREATE TABLE IF NOT EXISTS agboss_erasure_jobs (
+    job_id text NOT NULL COLLATE "C",
+    tenant_id text NOT NULL,
+    kind text NOT NULL,
+    selector_key text NOT NULL,
+    owner_id text,
+    thread_id text,
+    actor_hash text,
+    sealed_actor_id text,
+    status text NOT NULL,
+    options text NOT NULL,
+    state text DEFAULT '{}' NOT NULL,
+    created_at bigint NOT NULL,
+    epoch integer DEFAULT 0 NOT NULL,
+    lease_until bigint DEFAULT 0 NOT NULL,
+    CONSTRAINT agboss_erasure_jobs_pkey PRIMARY KEY (job_id),
+    CONSTRAINT agboss_erasure_jobs_kind_check CHECK ((kind = ANY (ARRAY['tenant'::text, 'owner'::text, 'thread'::text, 'actor'::text]))),
+    CONSTRAINT agboss_erasure_jobs_status_check CHECK ((status = ANY (ARRAY['blocked'::text, 'erasing'::text, 'completed'::text, 'cancelled'::text])))
+);
+CREATE UNIQUE INDEX IF NOT EXISTS agboss_erasure_jobs_one_unfinished ON agboss_erasure_jobs (selector_key) WHERE (status NOT IN ('completed', 'cancelled'));
+CREATE INDEX IF NOT EXISTS agboss_erasure_jobs_unfinished ON agboss_erasure_jobs (created_at, job_id) WHERE (status NOT IN ('completed', 'cancelled'));
+
+CREATE TABLE IF NOT EXISTS agboss_erasure_blocks (
+    job_id text NOT NULL COLLATE "C",
+    tenant_id text NOT NULL,
+    kind text NOT NULL,
+    owner_id text DEFAULT '' NOT NULL,
+    thread_id text DEFAULT '' NOT NULL,
+    CONSTRAINT agboss_erasure_blocks_pkey PRIMARY KEY (job_id),
+    CONSTRAINT agboss_erasure_blocks_job_fkey FOREIGN KEY (job_id) REFERENCES agboss_erasure_jobs(job_id)
+);
+CREATE INDEX IF NOT EXISTS agboss_erasure_blocks_by_tenant ON agboss_erasure_blocks (tenant_id, kind);
 
 CREATE TABLE IF NOT EXISTS agboss_execution_lease_events (
     id bigint GENERATED ALWAYS AS IDENTITY,
@@ -489,7 +528,7 @@ CREATE TABLE IF NOT EXISTS agboss_threads (
     is_swept boolean DEFAULT false NOT NULL,
     CONSTRAINT agboss_threads_pkey PRIMARY KEY (tenant_id, id)
 );
-CREATE INDEX IF NOT EXISTS agboss_threads_idle ON agboss_threads (workflow, last_active_at) WHERE (NOT is_swept);
+CREATE INDEX IF NOT EXISTS agboss_threads_idle ON agboss_threads (workflow, last_active_at, tenant_id COLLATE "C", id COLLATE "C") WHERE (NOT is_swept);
 
 CREATE TABLE IF NOT EXISTS agboss_execution_records (
     seq bigserial,
