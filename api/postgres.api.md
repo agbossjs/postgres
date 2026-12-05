@@ -149,7 +149,6 @@ import { ThreadStatusTransition } from '@agboss/core';
 import type { TreeMarks } from '@agboss/core';
 import { Turn } from '@agboss/core';
 import { TurnOutcome } from '@agboss/core';
-import { VersionScore } from '@agboss/core';
 
 // @public
 export interface AppliedMigrationReport {
@@ -451,8 +450,6 @@ export class PostgresExecutionRecordRepository extends ExecutionRecordRepository
     // (undocumented)
     byIds(ids: readonly string[]): Promise<Turn[]>;
     // (undocumented)
-    byVersion(workflow: string, promptVersion: string, limit: number): Promise<Turn[]>;
-    // (undocumented)
     complete(id: string, outcome: TurnOutcome, context?: StatusContext): Promise<void>;
     // (undocumented)
     completeIfStatus(id: string, expected: ExecutionRecordStatus, outcome: TurnOutcome, context?: StatusContext): Promise<boolean>;
@@ -478,19 +475,11 @@ export class PostgresExecutionRecordRepository extends ExecutionRecordRepository
     // (undocumented)
     markPauseAnswerNotTaken(tenantId: string, rootExecutionId: string, answer: PauseAnswerRecord): Promise<void>;
     // (undocumented)
-    meanScore(): Promise<number | null>;
-    // (undocumented)
     ping(): Promise<void>;
-    // (undocumented)
-    recentOriginals(workflow: string, limit: number): Promise<Turn[]>;
     // (undocumented)
     savePauseAnswer(tenantId: string, rootExecutionId: string, answer: PauseAnswerRecord): Promise<void>;
     // (undocumented)
-    saveScore(): Promise<void>;
-    // (undocumented)
     statusHistory(tenantId: string, threadId: string): Promise<readonly ThreadStatusTransition[]>;
-    // (undocumented)
-    summary(): Promise<VersionScore[]>;
     // (undocumented)
     summaryCount(tenantId: string, threadId: string, memory: string): Promise<number>;
     // (undocumented)
@@ -502,8 +491,6 @@ export class PostgresExecutionRecordRepository extends ExecutionRecordRepository
     turnNumber(tenantId: string, threadId: string, turnId: string): Promise<number>;
     // (undocumented)
     uncovered(tenantId: string, threadId: string, memory: string): Promise<Turn[]>;
-    // (undocumented)
-    unscored(): Promise<Turn[]>;
 }
 
 // @public
@@ -1012,12 +999,6 @@ export type StepIndexResult = "built" | "present" | "skipped";
 // src/stores/postgres-execution-record.repository.ts - (ae-undocumented) Missing documentation for "findByTenantIdAndRunId".
 // src/stores/postgres-execution-record.repository.ts - (ae-undocumented) Missing documentation for "byIds".
 // src/stores/postgres-execution-record.repository.ts - (ae-undocumented) Missing documentation for "findByStatus".
-// src/stores/postgres-execution-record.repository.ts - (ae-undocumented) Missing documentation for "byVersion".
-// src/stores/postgres-execution-record.repository.ts - (ae-undocumented) Missing documentation for "unscored".
-// src/stores/postgres-execution-record.repository.ts - (ae-undocumented) Missing documentation for "saveScore".
-// src/stores/postgres-execution-record.repository.ts - (ae-undocumented) Missing documentation for "meanScore".
-// src/stores/postgres-execution-record.repository.ts - (ae-undocumented) Missing documentation for "summary".
-// src/stores/postgres-execution-record.repository.ts - (ae-undocumented) Missing documentation for "recentOriginals".
 // src/stores/postgres-execution-record.repository.ts - (ae-undocumented) Missing documentation for "uncovered".
 // src/stores/postgres-execution-record.repository.ts - (ae-undocumented) Missing documentation for "before".
 // src/stores/postgres-execution-record.repository.ts - (ae-undocumented) Missing documentation for "turnNumber".

@@ -32,6 +32,7 @@ export const SHARDS = {
       "src/stores/postgres-lease-marks.repository.ts",
       "src/stores/lease-marks.ts",
       "src/stores/framework-hold.ts",
+      "src/stores/tree-fence.ts",
       "src/stores/status-log.ts",
       "src/stores/fence.ts",
       "src/stores/cancel-fence.ts",
