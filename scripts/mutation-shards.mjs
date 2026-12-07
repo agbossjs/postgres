@@ -157,6 +157,13 @@ export const SHARDS = {
     mutate: ["src/stores/postgres-erasure-leases.repository.ts", "src/stores/erasure/*.ts"],
     tests: [CONFORMANCE, "tests/stores/erasure-*.test.ts"],
   },
+  // the actors (agbossjs/agboss#1469, #1471): the actor tables and their locks, the membership rewrites, the HMAC-keyed
+  // anonymisation of a rotating keyring and of the mailbox, the reassignment of open pauses; one scope erased, the rest kept
+  actors: {
+    timeoutMS: 120_000,
+    mutate: ["src/stores/actors/*.ts"],
+    tests: [CONFORMANCE, "tests/stores/actor-*.test.ts"],
+  },
   // the execution history (agbossjs/agboss#1030, #865): the save that keeps the stored row's feedback,
   // anomalies and first start, the atomic append of feedback and of one anomaly mark per code, the
   // payload compaction that never strips a row with either, and the keyset of the filtered query

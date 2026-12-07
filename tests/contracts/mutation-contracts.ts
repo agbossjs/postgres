@@ -17,6 +17,7 @@ export const CONTRACTS_OF_SHARD: Readonly<Record<string, readonly (keyof StoreSe
   "mesh-requests": ["meshRequest"],
   "execution-records": ["executionRecord"],
   "erasure-state": ["executionLease"],
+  actors: ["executionLease"],
   "execution-history": ["executionHistory"],
   "execution-tree": ["executionTree"],
   checkpoints: ["checkpointSaver"],
