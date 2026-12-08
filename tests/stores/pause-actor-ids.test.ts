@@ -141,3 +141,49 @@ describe("the members of the pause store", () => {
     ).toEqual([{ tenant_id: "mem-keep", actor_ids: ["anon:5", "bob"] }]);
   });
 });
+
+describe("the poll columns of a pause row", () => {
+  it("keep what the record holds of its poll through a change of it, and are NULL where it holds none", async () => {
+    const pauses = store();
+    const polled: PauseRecord = {
+      ...pauseOf("poll-1"),
+      nextPollAt: new Date("2026-01-05T09:10:00.000Z"),
+      pollClaimedUntil: new Date("2026-01-05T09:20:00.000Z"),
+      pollClaimToken: "tok-1",
+      pollAttempts: 2,
+      pollConsecutiveFailures: 1,
+      lastPolledAt: new Date("2026-01-05T09:05:00.000Z"),
+    };
+    await pauses.findOrCreateByStepKey(polled);
+    await pauses.findOrCreateByStepKey(pauseOf("poll-2"));
+
+    await pauses.markSentByTenantIdAndPauseId("default", "poll-1", RECIPIENTS);
+    await pauses.markSentByTenantIdAndPauseId("default", "poll-2", RECIPIENTS);
+
+    expect(
+      await sql(
+        `SELECT pause_id, next_poll_at, poll_claimed_until, poll_claim_token, poll_attempts,
+           poll_consecutive_failures, last_polled_at FROM agboss_pauses WHERE pause_id LIKE 'poll-%' ORDER BY pause_id`,
+      ),
+    ).toEqual([
+      {
+        pause_id: "poll-1",
+        next_poll_at: new Date("2026-01-05T09:10:00.000Z"),
+        poll_claimed_until: new Date("2026-01-05T09:20:00.000Z"),
+        poll_claim_token: "tok-1",
+        poll_attempts: 2,
+        poll_consecutive_failures: 1,
+        last_polled_at: new Date("2026-01-05T09:05:00.000Z"),
+      },
+      {
+        pause_id: "poll-2",
+        next_poll_at: null,
+        poll_claimed_until: null,
+        poll_claim_token: null,
+        poll_attempts: null,
+        poll_consecutive_failures: null,
+        last_polled_at: null,
+      },
+    ]);
+  });
+});
