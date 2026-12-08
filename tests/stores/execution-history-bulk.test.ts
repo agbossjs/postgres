@@ -2,6 +2,7 @@ import { ActorKeyring, ErasureKind, ExecutionError } from "@agboss/core";
 import { describe, expect, it } from "vitest";
 import { PostgresExecutionHistoryRepository } from "../../src/index.js";
 import { onSchema, testDatabase } from "../support/database.js";
+import { historyPausesOf } from "../support/assumed.js";
 import { recordOf } from "../support/history-records.js";
 import { connectionTo } from "../support/stores.js";
 
@@ -74,9 +75,7 @@ describe("compactPayloadsBefore over more than a batch", () => {
 describe("what a save writes", () => {
   it("the compacted flag of the record and the actor ids its pauses name", async () => {
     const history = new PostgresExecutionHistoryRepository(connection());
-    const pauses = [{ assignees: ["ann", "bob"], trail: [] }] as unknown as ReturnType<
-      typeof recordOf
-    >["pauses"];
+    const pauses = historyPausesOf([{ assignees: ["ann", "bob"], trail: [] }]);
     await history.save(recordOf("flagged", { tenantId: "cols", payloadCompacted: true, pauses }));
     await history.save(recordOf("plain", { tenantId: "cols" }));
 
@@ -126,9 +125,7 @@ describe("the members of the store", () => {
     const history = new PostgresExecutionHistoryRepository(shared);
     const ring = new ActorKeyring({ key: "history-key" });
     const [lookupHash = ""] = ring.lookupHashesOf("anon-t", "ann");
-    const pauses = [{ assignees: ["ann"], trail: [] }] as unknown as ReturnType<
-      typeof recordOf
-    >["pauses"];
+    const pauses = historyPausesOf([{ assignees: ["ann"], trail: [] }]);
     await history.save(recordOf("a-1", { tenantId: "anon-t", pauses }));
 
     history.bindActorKeyring(ring);

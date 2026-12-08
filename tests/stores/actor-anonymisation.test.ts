@@ -1,7 +1,6 @@
 import { ActorKeyring } from "@agboss/core";
 import { ActorKeyMismatchError, ActorKeyMissingError, ActorShape } from "@agboss/core/stores";
 import { describe, expect, it } from "vitest";
-import type { PauseRecord } from "@agboss/core";
 import { guardedPause } from "../../src/stores/actors/pause-actors.js";
 import {
   lockedExclusiveForActors,
@@ -13,6 +12,7 @@ import {
   NOTICES_ACTORS,
 } from "../../src/stores/actors/anonymise.js";
 import { guardedWrite, PostgresActors } from "../../src/stores/actors/postgres-actors.js";
+import { pauseOf } from "../support/assumed.js";
 import { scriptedPool, type Respond, type Sent } from "./recorded-pool.js";
 
 /**
@@ -278,10 +278,10 @@ describe("guardedPause", () => {
     const { client } = await clientOn((sql) =>
       isBook(sql) ? BOOK({ has_any: false }) : undefined,
     );
-    const pause = {
+    const pause = pauseOf({
       ...base,
       answer: { actor: { id: "ann" }, decision: "ok" },
-    } as unknown as PauseRecord;
+    });
 
     const guarded = await guardedPause(client, pause);
 
@@ -295,10 +295,10 @@ describe("guardedPause", () => {
         ? BOOK({ has_any: true, rewrites: [{ hash: HASH, pseudonym: "anon:1", org: false }] })
         : undefined,
     );
-    const pause = {
+    const pause = pauseOf({
       ...base,
       answer: { actor: { id: "ann" }, decision: "ok" },
-    } as unknown as PauseRecord;
+    });
 
     const guarded = await guardedPause(client, pause);
 
@@ -312,7 +312,7 @@ describe("guardedPause", () => {
       isBook(sql) ? BOOK({ has_any: false }) : undefined,
     );
 
-    const guarded = await guardedPause(client, base as unknown as PauseRecord);
+    const guarded = await guardedPause(client, pauseOf(base));
 
     expect("answer" in guarded.pause).toBe(false);
     expect(guarded.ids).toEqual(["ann", "bob"]);

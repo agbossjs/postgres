@@ -62,7 +62,7 @@ const SETTINGS = new WeakMap<object, PostgresConnectionSettings>();
 const SELF = Symbol("agboss.postgres.connection");
 
 const selfOf = (connection: PostgresConnection): PostgresConnection =>
-  (connection as unknown as { readonly [SELF]?: PostgresConnection })[SELF] ?? connection;
+  (Reflect.get(connection, SELF) as PostgresConnection | undefined) ?? connection;
 
 /**
  * A `LISTEN` on `channel` over a connection of its own, outside `connection`'s pool
