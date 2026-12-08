@@ -51,7 +51,11 @@ export function withoutOfShard(
 }
 
 /** The shards whose mutants only the erasure contract (a canary in every column, one scope erased) kills. */
-const SHARDS_OF_THE_ERASURE_CONTRACT: readonly string[] = ["erasure-state", "actors"];
+const SHARDS_OF_THE_ERASURE_CONTRACT: readonly string[] = [
+  "erasure-state",
+  "actors",
+  "execution-records",
+];
 
 /** Whether the erasure contract runs: outside a mutation run, and in the shards of the erasure's own modules. */
 export function runsErasure(shard: string | undefined = process.env.MUTATION_SHARD): boolean {

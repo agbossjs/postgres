@@ -86,6 +86,7 @@ export class PostgresExecutionHistoryRepository extends ExecutionHistoryReposito
 
   async save(record: ExecutionHistoryRecord): Promise<void> {
     // a start that is no instant is a RangeError before any statement
+    // Stryker disable next-line ArrayDeclaration: equivalent: the ids are the parameters' last, built here only to check the start; no statement is sent with them
     saveParametersOf(record, []);
     // one transaction: the write guard reads the tenant's rewrites in it (agbossjs/agboss#1471)
     await inPoolTransaction(this.connection.pool, async (client) => {
