@@ -425,7 +425,7 @@ export class PostgresExecutionHistoryRepository extends ExecutionHistoryReposito
     appendFeedback(tenantId: string, executionId: string, entry: ExecutionFeedbackEntry): Promise<boolean>;
     readonly bindActorKeyring: (keyring: ActorKeyring | undefined) => void;
     // (undocumented)
-    compactPayloadsBefore(cutoff: Date): Promise<number>;
+    compactPayloadsBefore(cutoff: Date, limit?: number): Promise<number>;
     static readonly dataMap: DataMap;
     deleteExpired(cutoff: Date): Promise<number>;
     // (undocumented)

@@ -167,6 +167,37 @@ describe("PostgresExecutionHistoryRepository", () => {
     await expect(page(undefined, 0)).rejects.toThrow(RangeError);
   });
 
+  it("compactPayloadsBefore with a limit strips at most that many, nothing at 0 or below, the rest on the next look (agbossjs/agboss#865)", async () => {
+    const history = historyOn();
+    // ended in 2025: no other test's record is before this cutoff
+    const cutoff = new Date("2025-04-01T00:00:00.000Z");
+    for (const [index, id] of ["limit-1", "limit-2", "limit-3"].entries())
+      await history.save(
+        recordOf(id, {
+          tenantId: "limited",
+          startedAt: `2025-03-01T09:00:0${String(index)}.000Z`,
+          endedAt: `2025-03-01T09:00:0${String(index + 1)}.000Z`,
+        }),
+      );
+    const compactedOf = async (): Promise<number> =>
+      (
+        await Promise.all(
+          ["limit-1", "limit-2", "limit-3"].map((id) =>
+            history.findByTenantIdAndExecutionId("limited", id),
+          ),
+        )
+      ).filter((found) => found?.payloadCompacted === true).length;
+
+    expect(await history.compactPayloadsBefore(cutoff, 0)).toBe(0);
+    expect(await history.compactPayloadsBefore(cutoff, -2)).toBe(0);
+    expect(await compactedOf()).toBe(0);
+    expect(await history.compactPayloadsBefore(cutoff, 2)).toBe(2);
+    expect(await compactedOf()).toBe(2);
+    expect(await history.compactPayloadsBefore(cutoff, 2)).toBe(1);
+    expect(await compactedOf()).toBe(3);
+    expect(await history.compactPayloadsBefore(cutoff, 2)).toBe(0);
+  });
+
   it("a row that is not a history record is refused when read, never handed to the framework", async () => {
     const history = historyOn();
     await onSchema(

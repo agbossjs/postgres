@@ -116,13 +116,17 @@ export class PostgresExecutionHistoryRepository extends ExecutionHistoryReposito
     });
   }
 
-  async compactPayloadsBefore(cutoff: Date): Promise<number> {
+  async compactPayloadsBefore(cutoff: Date, limit?: number): Promise<number> {
+    // the contract's `limit` bounds the look: nothing at 0 or below, at most `limit` otherwise
+    const bound = limit === undefined ? Number.POSITIVE_INFINITY : Math.floor(limit);
     let compacted = 0;
-    for (;;) {
-      const batch = await this.#compactedBatch(cutoff);
+    while (compacted < bound) {
+      const size = Math.min(COMPACTION_BATCH, bound - compacted);
+      const batch = await this.#compactedBatch(cutoff, size);
       compacted += batch;
-      if (batch < COMPACTION_BATCH) return compacted;
+      if (batch < size) break;
     }
+    return compacted;
   }
 
   async deleteRunning(tenantId: string, executionId: string): Promise<boolean> {
@@ -182,13 +186,9 @@ export class PostgresExecutionHistoryRepository extends ExecutionHistoryReposito
   }
 
   /** One batch: its candidates locked, each rewritten in the same transaction; how many. */
-  #compactedBatch(cutoff: Date): Promise<number> {
+  #compactedBatch(cutoff: Date, size: number): Promise<number> {
     return inLongTransaction(this.connection.pool, async (client) => {
-      const rows = await rowsOf(client, COMPACTABLE, [
-        cutoff,
-        [...endedStatuses()],
-        COMPACTION_BATCH,
-      ]);
+      const rows = await rowsOf(client, COMPACTABLE, [cutoff, [...endedStatuses()], size]);
       for (const row of rows) {
         const record = historyRecordOf(row);
         await changesOf(client, WRITE_COMPACTED, [
