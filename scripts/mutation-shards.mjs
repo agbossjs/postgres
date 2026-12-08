@@ -155,7 +155,7 @@ export const SHARDS = {
   "erasure-state": {
     timeoutMS: 120_000,
     mutate: ["src/stores/postgres-erasure-leases.repository.ts", "src/stores/erasure/*.ts"],
-    tests: [CONFORMANCE, "tests/stores/erasure-*.test.ts"],
+    tests: [CONFORMANCE, "tests/stores/{erasure,erase}-*.test.ts"],
   },
   // the actors (agbossjs/agboss#1469, #1471): the actor tables and their locks, the membership rewrites, the HMAC-keyed
   // anonymisation of a rotating keyring and of the mailbox, the reassignment of open pauses; one scope erased, the rest kept
@@ -193,7 +193,7 @@ export const SHARDS = {
     mutate: ["src/stores/postgres-checkpoint-saver.ts", "src/stores/checkpoints/*.ts"],
     tests: [
       CONFORMANCE,
-      "tests/stores/{checkpoint-saver,checkpoint-saver-statements,checkpoint-latest-by-step,checkpoint-root,checkpoint-root-locks}.test.ts",
+      "tests/stores/{checkpoint-saver,checkpoint-saver-statements,checkpoint-latest-by-step,checkpoint-root,checkpoint-root-locks,checkpoint-tenant-reads}.test.ts",
     ],
   },
   // the schema: the migrations, their history and its check, the checkpoint tables, the live-lease

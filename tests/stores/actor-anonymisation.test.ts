@@ -1,7 +1,12 @@
 import { ActorKeyring } from "@agboss/core";
 import { ActorKeyMismatchError, ActorKeyMissingError, ActorShape } from "@agboss/core/stores";
 import { describe, expect, it } from "vitest";
-import { lockedExclusiveForActors } from "../../src/stores/actors/actor-locks.js";
+import type { PauseRecord } from "@agboss/core";
+import { guardedPause } from "../../src/stores/actors/pause-actors.js";
+import {
+  lockedExclusiveForActors,
+  lockedSharedForActors,
+} from "../../src/stores/actors/actor-locks.js";
 import {
   anonymisedActor,
   PAUSES_ACTORS,
@@ -101,6 +106,49 @@ describe("the write guard", () => {
 
     expect(sent.filter(({ sql }) => sql.includes("pg_try_advisory_xact_lock"))).toHaveLength(3);
     expect(sent.filter(({ sql }) => sql.includes("pg_sleep"))).toHaveLength(3);
+    for (const { values } of sent.filter(({ sql }) => sql.includes("pg_try_advisory_xact_lock")))
+      expect(values).toEqual([TENANT]);
+    for (const { values } of sent.filter(({ sql }) => sql.includes("pg_sleep")))
+      expect(values).toEqual([50]);
+  });
+
+  it("the exclusive lock is got on the first try without a sleep, and the shared one is asked for the tenant", async () => {
+    const { client, sent } = await clientOn((sql) =>
+      sql.includes("pg_try_advisory") ? [{ got: true }] : undefined,
+    );
+
+    expect(await lockedExclusiveForActors(client, TENANT, 1)).toBe(true);
+    expect(await lockedExclusiveForActors(client, TENANT, 0)).toBe(false);
+    await lockedSharedForActors(client, TENANT);
+
+    expect(sent.filter(({ sql }) => sql.includes("pg_sleep"))).toHaveLength(0);
+    expect(sent.filter(({ sql }) => sql.includes("pg_try_advisory"))).toHaveLength(1);
+    expect(sent.at(-1)?.values).toEqual([TENANT]);
+  });
+
+  it("a key not bound asks the rewrites with no key checks and no hashes", async () => {
+    const { client, sent } = await clientOn(
+      (sql) => (isBook(sql) ? BOOK({ has_any: false }) : undefined),
+      false,
+    );
+
+    await guardedWrite(client, TENANT, [[ActorShape.Transition, "ann"]]);
+
+    expect(sent.find(({ sql }) => isBook(sql))?.values).toEqual([TENANT, [], []]);
+  });
+
+  it("a rotated key: the previous key's rewrite is found when the current key's hash has none", async () => {
+    const rotated = new ActorKeyring({ key: "new-root", previousKey: "test-root-key" });
+    const { client } = await clientOn((sql) =>
+      isBook(sql)
+        ? BOOK({ has_any: true, rewrites: [{ hash: HASH, pseudonym: "anon:old", org: true }] })
+        : undefined,
+    );
+    Reflect.get(client, "actors").keyring = rotated;
+
+    const [written] = await guardedWrite(client, TENANT, [[ActorShape.Transition, "ann"]]);
+
+    expect(written).toEqual({ value: "anon:old", ids: ["anon:old"] });
   });
 });
 
@@ -220,5 +268,53 @@ describe("anonymiseActor", () => {
     expect(merge?.values[4]).toBe(2);
     const deleted = sent.find(({ sql }) => sql.startsWith("DELETE FROM agboss_pause_notices"));
     expect(deleted?.values).toEqual([TENANT, "p-1", "ann"]);
+  });
+});
+
+describe("guardedPause", () => {
+  const base = { tenantId: TENANT, assignees: ["ann", "bob"], trail: [] };
+
+  it("a pause with an answer: the answer guarded by its own shape, the ids of both joined once", async () => {
+    const { client } = await clientOn((sql) =>
+      isBook(sql) ? BOOK({ has_any: false }) : undefined,
+    );
+    const pause = {
+      ...base,
+      answer: { actor: { id: "ann" }, decision: "ok" },
+    } as unknown as PauseRecord;
+
+    const guarded = await guardedPause(client, pause);
+
+    expect(guarded.pause).toEqual(pause);
+    expect(guarded.ids).toEqual(["ann", "bob"]);
+  });
+
+  it("an anonymised answering actor is written under its pseudonym", async () => {
+    const { client } = await clientOn((sql) =>
+      isBook(sql)
+        ? BOOK({ has_any: true, rewrites: [{ hash: HASH, pseudonym: "anon:1", org: false }] })
+        : undefined,
+    );
+    const pause = {
+      ...base,
+      answer: { actor: { id: "ann" }, decision: "ok" },
+    } as unknown as PauseRecord;
+
+    const guarded = await guardedPause(client, pause);
+
+    expect(guarded.pause.answer).toEqual({ actor: { id: "anon:1" }, decision: "ok" });
+    expect(guarded.pause.assignees).toEqual(["anon:1", "bob"]);
+    expect(guarded.ids).toEqual(["anon:1", "bob"]);
+  });
+
+  it("a pause with no answer has none after the guard", async () => {
+    const { client } = await clientOn((sql) =>
+      isBook(sql) ? BOOK({ has_any: false }) : undefined,
+    );
+
+    const guarded = await guardedPause(client, base as unknown as PauseRecord);
+
+    expect("answer" in guarded.pause).toBe(false);
+    expect(guarded.ids).toEqual(["ann", "bob"]);
   });
 });

@@ -28,7 +28,7 @@ import {
   POSTGRES_STORES,
 } from "../../src/index.js";
 import { onSchema, testDatabase, truncateAll } from "../support/database.js";
-import { storesOfShard } from "./mutation-contracts.js";
+import { runsErasure, storesOfShard, withoutOfShard } from "./mutation-contracts.js";
 import { dataTablesOf, postgresErasureTarget } from "./postgres-erasure-world.js";
 import { postgresStore } from "./postgres-store.js";
 
@@ -88,8 +88,10 @@ storeConformance({
     await truncateAll(database.url());
   },
   // agbossjs/agboss#1472: a canary in every field of every row, one scope erased (an actor anonymised), the raw tables read;
-  // the crash and recovery cases of an erasure are in it. A mutation shard runs the contracts of its own stores only.
-  ...(process.env.MUTATION_SHARD === undefined ? { erasure: postgresErasureTarget(database) } : {}),
+  // the crash and recovery cases of an erasure are in it. A mutation shard runs the contracts of its own stores only,
+  // the erasure's own shards (erasure-state, actors) this one too.
+  ...(runsErasure() ? { erasure: postgresErasureTarget(database) } : {}),
+  without: withoutOfShard(),
   stores: storesOfShard({
     // agbossjs/agboss#860: the direct replies, their ids claimed among the A2A task store's messages
     // on the same pool
