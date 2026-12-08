@@ -556,6 +556,27 @@ changes, so `jsonb`'s operators keep working. Columns that keep JSON as `text` (
 pause log, the child queue, fenced-effect results) hold `\u0000` as an escape already. Checkpoints
 are LangGraph's `bytea` blobs.
 
+## Erasure and what the server keeps (agbossjs/agboss#1471, storage scrubbing)
+
+`app.eraseData` and `agboss erase` delete or rewrite the rows of every store here, in the database's own
+transactions. The core asks a store to scrub its file at the end of an erasure only when the store has
+a `scrubStorage()` (SQLite uses it to truncate its write-ahead log). The PostgreSQL stores have none,
+on purpose: the write-ahead log, the table files and the TOAST tables belong to the server, and no client
+connection can truncate them. So a report of `completed` says the rows are gone and no query can read them;
+it does not say the server has overwritten the bytes. The policy the operator owns:
+
+- **Dead row versions.** A `DELETE` or an `UPDATE` leaves the old version in the table until vacuum
+  removes it, and the freed space keeps its bytes until it is reused. Keep autovacuum on (the default) and
+  do not exclude the `agboss_*` tables from it. After an erasure that must leave no readable bytes in the
+  files, run `VACUUM (ANALYZE)` on the tables, or `VACUUM FULL` for a table you accept to lock while it
+  is rewritten. Include the TOAST tables: they follow their table.
+- **Write-ahead log, replicas and backups.** The log is recycled by the server's own checkpoints; archived
+  segments, physical replicas, base backups and logical dumps hold what was there when they were taken. An
+  erasure does not reach them. Rotate backups on the retention your data protection promise states, and
+  say that retention in the same promise.
+- **Not erased by `eraseData` at all.** Anything outside the `agboss_*` tables (your own tables, a log
+  shipper, a trace backend) is not in the data map.
+
 ## Semantics per operation
 
 All operations run at `READ COMMITTED`. Losing the connection rejects the operation; the core's
