@@ -7,6 +7,7 @@ import {
   ThreadStatus,
 } from "@agboss/core";
 import { VirtualClock } from "@agboss/core/testing";
+import { seconds } from "@agboss/core/units";
 import { describe, expect, it } from "vitest";
 import { PostgresExecutionLeaseRepository } from "../../src/index.js";
 import { checkTreeNotErased } from "../../src/stores/cancel-fence.js";
@@ -198,5 +199,18 @@ describe("a write on an erased tree", () => {
       },
     });
     expect(ErasureKind.Tenant).toBeDefined();
+  });
+});
+
+describe("the marks of a tree that is not held", () => {
+  it("name no hold at all, not even an absent one", async () => {
+    const leases = leasesOn();
+    await leases.acquire("fh-5", "plain", seconds(60));
+
+    expect(Object.keys(await leases.pauseOf(tree("fh-5", "plain")))).not.toContain("hold");
+    await leases.raiseFrameworkHold(tree("fh-5", "plain"), {
+      reason: HoldReason.NoCompatibleBuild,
+    });
+    expect(Object.keys(await leases.pauseOf(tree("fh-5", "plain")))).toContain("hold");
   });
 });
