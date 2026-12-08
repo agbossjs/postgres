@@ -5,6 +5,7 @@ import { onSchema, testDatabase } from "../support/database.js";
 import { historyPausesOf } from "../support/assumed.js";
 import { recordOf } from "../support/history-records.js";
 import { connectionTo } from "../support/stores.js";
+import { recordedConnection } from "./recorded-pool.js";
 
 /**
  * The history's edges a mutation shard asks of it (agbossjs/agboss#865, #1471): a compaction bounded by a limit of more than
@@ -146,5 +147,17 @@ describe("the members of the store", () => {
     expect(
       await sql("SELECT actor_ids FROM agboss_execution_history WHERE tenant_id = 'anon-t'"),
     ).toEqual([{ actor_ids: ["anon:7"] }]);
+  });
+});
+
+describe("a record whose start is no instant", () => {
+  it("is refused before any statement, not even a transaction's own", async () => {
+    const { connection: recorded, sent } = recordedConnection();
+    const history = new PostgresExecutionHistoryRepository(recorded);
+
+    await expect(history.save(recordOf("bad-start", { startedAt: "not a time" }))).rejects.toThrow(
+      RangeError,
+    );
+    expect(sent).toEqual([]);
   });
 });
