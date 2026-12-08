@@ -32,6 +32,12 @@ import { RecordingLogger } from "../support/recording-logger.js";
  */
 const NOT_DATA: ReadonlySet<string> = new Set(["agboss_schema_migrations", "contract_rows"]);
 
+/**
+ * Tables the data map declares that the raw-row sweep leaves out: the cost ledger is no store of the erasure world, and its
+ * one seeded row is a pruning instant (`-infinity`), no person's data. The data map contract still sees the table.
+ */
+const NOT_SWEPT: ReadonlySet<string> = new Set(["agboss_cost_entries_pruned"]);
+
 /** One cell as its text: what a sweep for a canary reads. */
 function textOf(value: unknown): string {
   if (value === null || value === undefined) return "";
@@ -61,6 +67,7 @@ async function rawRowsOf(url: string): Promise<readonly RawRow[]> {
   try {
     const found: RawRow[] = [];
     for (const table of await dataTablesOf(url)) {
+      if (NOT_SWEPT.has(table)) continue;
       const { rows } = await client.query<Record<string, unknown>>(`SELECT * FROM "${table}"`);
       for (const row of rows)
         found.push({

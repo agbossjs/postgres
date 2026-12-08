@@ -87,7 +87,7 @@ describe("agbossjs/agboss#962: PostgresCheckpointSaver.latestByStep", () => {
     expect(statements[0]).toBe(GET_LATEST_BY_STEP);
     const { rows } = await onSchema(
       database.url(),
-      `EXPLAIN SELECT checkpoint_id FROM agboss_checkpoints WHERE thread_id = 'busy' AND checkpoint_ns = ''
+      `EXPLAIN SELECT checkpoint_id FROM agboss_checkpoints WHERE tenant_id = 'default' AND thread_id = 'busy' AND checkpoint_ns = ''
        ORDER BY step DESC, checkpoint_id DESC LIMIT 1`,
     );
     const plan = rows.map((row: Record<string, string>) => row["QUERY PLAN"]).join("\n");

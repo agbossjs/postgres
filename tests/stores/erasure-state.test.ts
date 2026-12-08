@@ -115,16 +115,16 @@ describe("the jobs", () => {
     });
   });
 
-  it("an actor request fails closed: no job, no block", async () => {
+  it("an actor request opens a job of its own kind, the actor's anonymisation (agbossjs/agboss#1471)", async () => {
     const leases = leasesOn();
-    await expect(
-      leases.openErasure({
-        jobId: "job-actor",
-        selector: { kind: ErasureKind.Actor, tenantId: "er-t4", lookupHash: "h" },
-        options: "{}",
-      }),
-    ).rejects.toThrow(/not supported/u);
-    expect(await leases.erasureJobOf("job-actor")).toBeUndefined();
+    const job = await leases.openErasure({
+      jobId: "job-actor",
+      selector: { kind: ErasureKind.Actor, tenantId: "er-t4", lookupHash: "h" },
+      options: "{}",
+    });
+
+    expect(job.selector).toEqual({ kind: ErasureKind.Actor, tenantId: "er-t4", lookupHash: "h" });
+    expect(await leases.erasureJobOf("job-actor")).toMatchObject({ jobId: "job-actor" });
   });
 });
 

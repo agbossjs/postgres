@@ -133,7 +133,9 @@ describe("PostgresCheckpointSaver.putWrites locks its own task's rows only", () 
 
     expect(ends.filter((end) => end.status === "rejected")).toEqual([]);
     const tuple = await saver.getTuple(config);
-    expect(tuple?.pendingWrites).toHaveLength(4);
+    // the two special channels keep their fixed rows; a regular write's row is its position in the call (LangGraph's
+    // index), first written kept: the three orders reach the four positions 0 to 3, whichever channel got there first
+    expect(tuple?.pendingWrites).toHaveLength(6);
   });
 });
 

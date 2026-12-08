@@ -98,9 +98,9 @@ export const FENCED_EFFECT_DATA_MAP: DataMap = {
         [Thread]: "thread_id",
       },
       {
-        [Payload]: "result, origin",
+        [Payload]: "result, origin, fingerprint",
         [None]:
-          "tenant_id, name, business_key, token, stored_at, fingerprint, expires_at, root_execution_id, owner_id, thread_id, erased",
+          "tenant_id, name, business_key, token, stored_at, expires_at, root_execution_id, owner_id, thread_id, erased",
       },
     ),
   },

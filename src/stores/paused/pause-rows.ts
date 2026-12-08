@@ -4,6 +4,7 @@ import type pg from "pg";
 import { z } from "zod";
 import { changesOf, firstRowOf, rowsOf } from "../../connection/query.js";
 import { inPoolTransaction } from "../../connection/transaction.js";
+import { checkTreeNotErased } from "../cancel-fence.js";
 import { guardedPause } from "../actors/pause-actors.js";
 import { pauseRecordOf } from "../framework-json.js";
 import { escapedJsonOf, unescapedJson } from "../nul-escape.js";
@@ -49,6 +50,7 @@ export class PauseRows {
     assertPauseInstants(pause);
     // one transaction: the write guard reads the tenant's rewrites in it, so an anonymised actor never comes back (#1471)
     const inserted = await inPoolTransaction(this.pool, async (client) => {
+      await checkTreeNotErased(client, pause, "openPause");
       const guarded = await guardedPause(client, pause);
       return firstRowOf(
         client,

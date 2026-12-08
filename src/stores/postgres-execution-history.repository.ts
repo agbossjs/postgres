@@ -23,6 +23,7 @@ import { z } from "zod";
 import { PostgresConnection } from "../connection/postgres-connection.js";
 import { changesOf, firstRowOf, rowsOf, type Parameters } from "../connection/query.js";
 import { inLongTransaction, inPoolTransaction } from "../connection/transaction.js";
+import { checkTreeNotErased } from "./cancel-fence.js";
 import { guardedValue } from "./actors/postgres-actors.js";
 import { historyRecordOf } from "./history/history-rows.js";
 import { searchStatementOf } from "./history/history-search.js";
@@ -88,6 +89,7 @@ export class PostgresExecutionHistoryRepository extends ExecutionHistoryReposito
     saveParametersOf(record, []);
     // one transaction: the write guard reads the tenant's rewrites in it (agbossjs/agboss#1471)
     await inPoolTransaction(this.connection.pool, async (client) => {
+      await checkTreeNotErased(client, record, "saveExecutionHistory");
       const guarded = await guardedValue(client, record.tenantId, ActorShape.History, record);
       await changesOf(client, SAVE, saveParametersOf(guarded.value, guarded.ids));
     });

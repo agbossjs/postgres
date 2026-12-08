@@ -14,17 +14,17 @@ export interface ReachedRunRow {
   readonly ownerId?: string | undefined;
 }
 
-const BY_OWNER = `SELECT DISTINCT r.run_id AS run, r.thread_id AS thread, t.owner AS owner
+const BY_OWNER = `SELECT DISTINCT r.run_id COLLATE "C" AS run, r.thread_id AS thread, t.owner AS owner
   FROM agboss_execution_records r
   JOIN agboss_threads t ON t.tenant_id = r.tenant_id AND t.id = r.thread_id
   WHERE r.tenant_id = $1 AND t.owner = $2 AND r.run_id IS NOT NULL AND r.run_id COLLATE "C" > $3
-  ORDER BY r.run_id COLLATE "C" LIMIT $4`;
+  ORDER BY run LIMIT $4`;
 
-const BY_THREAD = `SELECT DISTINCT r.run_id AS run, r.thread_id AS thread, t.owner AS owner
+const BY_THREAD = `SELECT DISTINCT r.run_id COLLATE "C" AS run, r.thread_id AS thread, t.owner AS owner
   FROM agboss_execution_records r
   JOIN agboss_threads t ON t.tenant_id = r.tenant_id AND t.id = r.thread_id
   WHERE r.tenant_id = $1 AND r.thread_id = $2 AND r.run_id IS NOT NULL AND r.run_id COLLATE "C" > $3
-  ORDER BY r.run_id COLLATE "C" LIMIT $4`;
+  ORDER BY run LIMIT $4`;
 
 const rowOf = (row: unknown): ReachedRunRow => {
   const fields = row as Readonly<Record<string, unknown>>;

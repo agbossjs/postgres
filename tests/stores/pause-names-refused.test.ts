@@ -58,8 +58,8 @@ const historyWith = async (record: unknown): Promise<PostgresExecutionHistoryRep
   );
   await onSchema(
     database.url(),
-    `INSERT INTO agboss_execution_history (tenant_id, execution_id, thread_id, started_at, record)
-     VALUES ('default', 'run-1', 't-1', '2026-01-05T09:00:00Z', $1::jsonb)`,
+    `INSERT INTO agboss_execution_history (tenant_id, execution_id, thread_id, started_at, started_ms, workflow, route, status, record)
+     VALUES ('default', 'run-1', 't-1', '2026-01-05T09:00:00Z', 1767603600000, 'w', 'r', 'completed', $1::jsonb)`,
     [JSON.stringify(record)],
   );
   return new PostgresExecutionHistoryRepository(connectionTo(database.url()));

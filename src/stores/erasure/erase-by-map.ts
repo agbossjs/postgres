@@ -30,7 +30,8 @@ import { CHILDREN, reachOf, wheresOf, type Reach } from "./erase-select.js";
  */
 const TOMBSTONES: Readonly<Record<string, string>> = {
   agboss_fenced_effect_results: "result = NULL, erased = true",
-  agboss_fenced_effect_business_results: "result = NULL, origin = NULL, erased = true",
+  agboss_fenced_effect_business_results:
+    "result = NULL, origin = NULL, fingerprint = NULL, erased = true",
   agboss_outbound_calls: `erased = true, record = CASE WHEN record ? 'failure'
     THEN jsonb_set(jsonb_set(record - 'result', '{request}', '""'), '{failure,message}', '""')
     ELSE jsonb_set(record - 'result', '{request}', '""') END`,

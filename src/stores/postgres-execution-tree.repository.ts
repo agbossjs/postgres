@@ -10,6 +10,8 @@ import {
 import { z } from "zod";
 import { PostgresConnection } from "../connection/postgres-connection.js";
 import { changesOf, firstRowOf } from "../connection/query.js";
+import { inPoolTransaction } from "../connection/transaction.js";
+import { checkTreeNotErased } from "./cancel-fence.js";
 import { escapedJsonOf, unescapedJson } from "./nul-escape.js";
 
 /** A stored value as JSON gives it back: what `saveIfAbsentInTree` wrote. */
@@ -53,12 +55,16 @@ export class PostgresExecutionTreeRepository extends ExecutionTreeRepository {
     key: string,
     value: ExecutionTreeValue,
   ): Promise<boolean> {
-    const saved = await changesOf(
-      this.connection.pool,
-      `INSERT INTO agboss_execution_tree_keys (tenant_id, root_execution_id, tree_key, value)
-       VALUES ($1, $2, $3, $4::jsonb) ON CONFLICT DO NOTHING RETURNING 1`,
-      [tree.tenantId, tree.rootExecutionId, key, escapedJsonOf(value)],
-    );
+    // an erased tree refuses the write, read in the write's own transaction (agbossjs/agboss#1471, decision 25)
+    const saved = await inPoolTransaction(this.connection.pool, async (client) => {
+      await checkTreeNotErased(client, tree, "saveInTree");
+      return changesOf(
+        client,
+        `INSERT INTO agboss_execution_tree_keys (tenant_id, root_execution_id, tree_key, value)
+         VALUES ($1, $2, $3, $4::jsonb) ON CONFLICT DO NOTHING RETURNING 1`,
+        [tree.tenantId, tree.rootExecutionId, key, escapedJsonOf(value)],
+      );
+    });
     return saved === 1;
   }
 

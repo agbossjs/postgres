@@ -98,6 +98,7 @@ export async function pauseMarksOf(
 ): Promise<PauseMarks> {
   const marks = await marksOf(database, tree);
   return {
+    ...(marks.hold === undefined ? {} : { hold: marks.hold }),
     ...(marks.pause === undefined ? {} : { pause: marks.pause }),
     ...(marks.fencedThroughToken === undefined
       ? {}
@@ -146,10 +147,10 @@ export async function markStop(
  * after any lease write that preceded the lock (a lease taken back meanwhile inherits the fence itself).
  */
 export const PAUSE = `UPDATE agboss_tree_fences SET
-    is_externally_paused = true, external_pause_reason = $4,
+    is_externally_paused = true, external_pause_reason = $3,
     external_pause_mode = CASE WHEN is_externally_paused AND external_pause_mode = 'immediate'
-      THEN 'immediate' ELSE $5 END,
-    fenced_through_token = CASE WHEN $6::boolean THEN
+      THEN 'immediate' ELSE $4 END,
+    fenced_through_token = CASE WHEN $5::boolean THEN
       GREATEST(COALESCE(fenced_through_token, 0), ${ROOT_TOKEN}) ELSE fenced_through_token END
   WHERE tenant_id = $1 AND root_execution_id = $2`;
 

@@ -17,6 +17,8 @@ import {
 } from "@agboss/core";
 import { listenerOf, PostgresConnection } from "../connection/postgres-connection.js";
 import { changesOf, firstRowOf, rowsOf } from "../connection/query.js";
+import { inPoolTransaction } from "../connection/transaction.js";
+import { checkTreeNotErased } from "./cancel-fence.js";
 import {
   CHILD_QUEUED_CHANNEL,
   claimOf,
@@ -60,24 +62,28 @@ export class PostgresChildExecutionQueueRepository extends ChildExecutionQueueRe
   }
 
   async saveIfAbsent(child: QueuedChildExecution): Promise<boolean> {
-    const saved = await changesOf(this.connection.pool, SAVE, [
-      child.tenantId,
-      child.executionId,
-      child.rootExecutionId,
-      child.parentExecutionId,
-      child.rootWorkflow,
-      child.workflow,
-      child.depth,
-      child.run,
-      child.queuedAt,
-      child.claimedAt ?? null,
-      child.placement ?? null,
-      child.excludeInstanceId ?? null,
-      child.buildId ?? null,
-      child.snapshotHash ?? null,
-      child.buildSequence ?? null,
-      child.entryKey ?? null,
-    ]);
+    // an erased tree refuses the write, read in the write's own transaction (agbossjs/agboss#1471, decision 25)
+    const saved = await inPoolTransaction(this.connection.pool, async (client) => {
+      await checkTreeNotErased(client, child, "saveQueuedChild");
+      return changesOf(client, SAVE, [
+        child.tenantId,
+        child.executionId,
+        child.rootExecutionId,
+        child.parentExecutionId,
+        child.rootWorkflow,
+        child.workflow,
+        child.depth,
+        child.run,
+        child.queuedAt,
+        child.claimedAt ?? null,
+        child.placement ?? null,
+        child.excludeInstanceId ?? null,
+        child.buildId ?? null,
+        child.snapshotHash ?? null,
+        child.buildSequence ?? null,
+        child.entryKey ?? null,
+      ]);
+    });
     return saved === 1;
   }
 

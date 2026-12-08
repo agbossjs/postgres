@@ -59,7 +59,8 @@ describe("PostgresCheckpointSaver", () => {
 
     const { rows } = await onSchema(
       database.url(),
-      'SELECT thread_id, tenant_id, root_execution_id FROM agboss_checkpoints ORDER BY thread_id COLLATE "C"',
+      `SELECT thread_id, tenant_id, root_execution_id FROM agboss_checkpoints
+       WHERE thread_id IN ('named', 'plain/child/x') ORDER BY thread_id COLLATE "C"`,
     );
     expect(rows).toEqual([
       { thread_id: "named", tenant_id: "acme", root_execution_id: "tree-1" },
@@ -163,7 +164,7 @@ describe("PostgresCheckpointSaver", () => {
     await saver.putWrites(mine?.config ?? thread("none"), [["b", "again"]], "task-3");
     const { rows } = await onSchema(
       database.url(),
-      "SELECT tenant_id, root_execution_id, task_id FROM agboss_checkpoint_writes ORDER BY task_id",
+      "SELECT tenant_id, root_execution_id, task_id FROM agboss_checkpoint_writes WHERE thread_id = 'shared' ORDER BY task_id",
     );
     expect(rows).toEqual([
       { tenant_id: "acme", root_execution_id: "tree-acme", task_id: "task-1" },

@@ -55,6 +55,16 @@ const CLOSED = new WeakSet<object>();
 const SETTINGS = new WeakMap<object, PostgresConnectionSettings>();
 
 /**
+ * The connection itself, under any wrapper: the core hands a store the connection behind a guard proxy (the effect
+ * guard, #1459), and the maps above are keyed by the object the constructor made. A data property, so a proxy's
+ * `get` returns it from the target.
+ */
+const SELF = Symbol("agboss.postgres.connection");
+
+const selfOf = (connection: PostgresConnection): PostgresConnection =>
+  (connection as unknown as { readonly [SELF]?: PostgresConnection })[SELF] ?? connection;
+
+/**
  * A `LISTEN` on `channel` over a connection of its own, outside `connection`'s pool
  * (agbossjs/agboss#777): what a store's watch is made of — the package's plumbing, not exported
  * (agbossjs/agboss#891). Rejects when its first connection fails.
@@ -63,16 +73,17 @@ export function listenerOf(
   connection: PostgresConnection,
   options: Omit<PostgresListenerOptions, "url" | "livenessSeconds">,
 ): Promise<PostgresListener> {
-  const settings = SETTINGS.get(connection);
+  const own = selfOf(connection);
+  const settings = SETTINGS.get(own);
   if (settings === undefined) throw new Error("a PostgresConnection made outside its constructor");
-  const open = LISTENERS.get(connection);
-  if (open === undefined || CLOSED.has(connection))
+  const open = LISTENERS.get(own);
+  if (open === undefined || CLOSED.has(own))
     return Promise.reject(new PostgresConnectionClosedError());
   const livenessSeconds = settings.watchLivenessSeconds ?? DEFAULT_WATCH_LIVENESS_SECONDS;
   return PostgresListener.open({ ...options, url: settings.url, livenessSeconds }).then(
     (listener) => {
       // the stop began while it opened: the listener is dropped at once, its owner told
-      if (CLOSED.has(connection)) {
+      if (CLOSED.has(own)) {
         listener.destroy();
         throw new PostgresConnectionClosedError();
       }
@@ -116,6 +127,7 @@ export class PostgresConnection implements OnInit, OnDestroy, OnAbandon {
       ...settingsOf(source),
     });
     checkedWatchLivenessOf(this.#settings.watchLivenessSeconds);
+    Object.defineProperty(this, SELF, { value: this });
     SETTINGS.set(this, this.#settings);
     LISTENERS.set(this, new Set());
     // every client is tracked (agbossjs/agboss#954: its socket is dropped at the stop) and timed

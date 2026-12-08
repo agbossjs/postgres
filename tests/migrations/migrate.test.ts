@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   migratePostgres,
   PostgresMigrationChangedError,
+  PostgresSchemaIncompatibleError,
   PostgresSchemaTooNewError,
 } from "../../src/index.js";
 import { migrationsIn } from "../../src/migrations/files.js";
@@ -149,6 +150,21 @@ describe("migratePostgres (AC5)", () => {
 
   it("an applied migration renamed in the package fails the run", async () => {
     const url = await freshSchema();
+    await migrateWith(
+      { url },
+      migrationsIn(
+        migrationsFolder({ "0002_second_release.sql": LATER["0002_second_release.sql"] }),
+      ),
+    );
+    const renamed = migrationsFolder({ "0002_second.sql": LATER["0002_second_release.sql"] });
+
+    await expect(migrateWith({ url }, migrationsIn(renamed))).rejects.toBeInstanceOf(
+      PostgresMigrationChangedError,
+    );
+  });
+
+  it("the baseline renamed in the package is another release's schema: PostgresSchemaIncompatibleError", async () => {
+    const url = await freshSchema();
     await migratePostgres({ url });
     const sql = migrationsIn()[0]?.sql ?? "";
     const renamed = migrationsFolder({
@@ -157,7 +173,7 @@ describe("migratePostgres (AC5)", () => {
     });
 
     await expect(migrateWith({ url }, migrationsIn(renamed))).rejects.toBeInstanceOf(
-      PostgresMigrationChangedError,
+      PostgresSchemaIncompatibleError,
     );
   });
 

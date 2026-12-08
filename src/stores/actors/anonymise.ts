@@ -70,6 +70,8 @@ async function rewrittenRow(
     const cast = column.stored === "jsonb" ? "::jsonb" : "";
     sets.push(`${column.name} = $${String(first + values.length - 1)}${cast}`);
   }
+  // a mailbox's recipient is an actor id too: it stays in the ids the row is found by, the notices rewritten or not
+  if (table.isMailbox && typeof row.recipient === "string") ids.add(row.recipient);
   values.push([...ids]);
   sets.push(`actor_ids = $${String(first + values.length - 1)}::text[]`);
   const where = [

@@ -156,7 +156,7 @@ describe("the conflicts the inserts of the fence ignore", () => {
     await migratePostgres({ url });
     await onSchema(
       url,
-      "CREATE UNIQUE INDEX seed_unique ON agboss_execution_leases (holder_instance_id) WHERE holder_instance_id = ''",
+      "CREATE UNIQUE INDEX seed_unique ON agboss_tree_fences (is_externally_paused, hold_epoch)",
     );
     const { effects, leases } = storesOn(url);
     const childOf = async (child: string, root: string) => {
