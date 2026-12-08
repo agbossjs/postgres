@@ -2,7 +2,7 @@ import type { ActorMap } from "@agboss/core/stores";
 import { changesOf, firstRowOf, type Queryable } from "../../connection/query.js";
 import { escapedJsonOf, escapedText, unescapedJson, unescapedText } from "../nul-escape.js";
 import { z } from "zod";
-import { NOTICES_ACTORS } from "./actor-tables.js";
+import { NOTICES_COLUMN } from "./actor-tables.js";
 
 /**
  * A mailbox of an anonymised actor (agbossjs/agboss#1471, decision 118): the recipient of a mailbox is an actor id too (the
@@ -51,14 +51,9 @@ export async function rewrittenMailbox(
   const recipient = unescapedText(stored.recipient);
   const moved = map.id(recipient);
   if (moved === recipient) return false;
-  const walked = NOTICES_ACTORS.columns[0]?.walk(unescapedJson(stored.notices), map);
+  const walked = NOTICES_COLUMN.walk(unescapedJson(stored.notices), map);
   const notices = arrayOf(walked);
-  const ids = [
-    ...new Set([
-      ...(NOTICES_ACTORS.columns[0]?.ids(walked) ?? []).map(escapedText),
-      escapedText(moved),
-    ]),
-  ];
+  const ids = [...new Set([...NOTICES_COLUMN.ids(walked).map(escapedText), escapedText(moved)])];
   const target = await firstRowOf(client, LOCK_TARGET, [
     tenantId,
     stored.pause_id,

@@ -35,16 +35,26 @@ export type Row = Readonly<Record<string, unknown>>;
 /** The value of a column as the walkers read it; `undefined` for a null. */
 export function readOf(column: ActorColumn, raw: unknown): unknown {
   if (raw === null || raw === undefined) return undefined;
-  if (column.stored === "jsonb") return unescapedJson(raw);
-  const text = z.string().parse(raw);
-  return column.stored === "json-text" ? (JSON.parse(text) as unknown) : unescapedText(text);
+  switch (column.stored) {
+    case "jsonb":
+      return unescapedJson(raw);
+    case "json-text":
+      return JSON.parse(z.string().parse(raw)) as unknown;
+    case "id-text":
+      return unescapedText(z.string().parse(raw));
+  }
 }
 
 /** The value of a column as the table keeps it. */
 export function storedOf(column: ActorColumn, value: unknown): string {
-  if (column.stored === "jsonb") return escapedJsonOf(value);
-  if (column.stored === "json-text") return JSON.stringify(value);
-  return escapedText(z.string().parse(value));
+  switch (column.stored) {
+    case "jsonb":
+      return escapedJsonOf(value);
+    case "json-text":
+      return JSON.stringify(value);
+    case "id-text":
+      return escapedText(z.string().parse(value));
+  }
 }
 
 /** One row rewritten in place: its columns mapped, its `actor_ids` made again from what they name now. */
@@ -67,11 +77,11 @@ async function rewrittenRow(
     const next = column.walk(read, map);
     for (const id of column.ids(next)) ids.add(escapedText(id));
     values.push(storedOf(column, next));
-    const cast = column.stored === "jsonb" ? "::jsonb" : "";
-    sets.push(`${column.name} = $${String(first + values.length - 1)}${cast}`);
+    // the parameter takes the type of the column it is assigned to (jsonb or text): no cast
+    sets.push(`${column.name} = $${String(first + values.length - 1)}`);
   }
   // a mailbox's recipient is an actor id too: it stays in the ids the row is found by, the notices rewritten or not
-  if (table.isMailbox && typeof row.recipient === "string") ids.add(row.recipient);
+  if (table.isMailbox) ids.add(z.string().parse(row.recipient));
   values.push([...ids]);
   sets.push(`actor_ids = $${String(first + values.length - 1)}::text[]`);
   const where = [

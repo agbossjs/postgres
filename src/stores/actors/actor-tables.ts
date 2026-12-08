@@ -58,11 +58,17 @@ export const PAUSED_RUNS_ACTORS: ActorTable = {
   keys: ["thread_id"],
   columns: [{ name: "run", stored: "json-text", ...shaped(ActorShape.PausedRun) }],
 };
+/** The notices of a mailbox: the column a rewrite and a merge walk. */
+export const NOTICES_COLUMN: ActorColumn = {
+  name: "notices",
+  stored: "jsonb",
+  ...shaped(ActorShape.Notices),
+};
 /** A pause's mailboxes: one row per recipient, its notices the column. */
 export const NOTICES_ACTORS: ActorTable = {
   name: "agboss_pause_notices",
   keys: ["pause_id", "recipient"],
-  columns: [{ name: "notices", stored: "jsonb", ...shaped(ActorShape.Notices) }],
+  columns: [NOTICES_COLUMN],
   // the recipient is an actor id too (a mailbox of an anonymised actor moves to its pseudonym), and `delivered` is read with the row
   isMailbox: true,
 };

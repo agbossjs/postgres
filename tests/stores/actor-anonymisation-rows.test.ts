@@ -435,6 +435,21 @@ describe("a mailbox", () => {
     ]);
   });
 
+  it("notices that are no list are no notices: a moved mailbox holds none, and a merge of two of them none", async () => {
+    await mailbox("p-1", "ann", { kind: "k" } as never, 0, ["ann"]);
+    await mailbox("p-2", "ann", [{ kind: "k", seq: 1 }], 0, ["ann"]);
+    await mailbox("p-2", "anon:1", { kind: "k" } as never, 0, ["anon:1"]);
+
+    await anonymisedActor(pool, [NOTICES_ACTORS], requestOf());
+
+    expect(
+      await sql("SELECT pause_id, recipient, notices FROM agboss_pause_notices ORDER BY pause_id"),
+    ).toEqual([
+      { pause_id: "p-1", recipient: "anon:1", notices: [] },
+      { pause_id: "p-2", recipient: "anon:1", notices: [{ kind: "k", seq: 1 }] },
+    ]);
+  });
+
   it("an actor whose id has a NUL: the mailbox moves, the recipient kept escaped", async () => {
     await mailbox("p-1", ESC, [{ kind: "k", seq: 1 }], 0, [ESC]);
 

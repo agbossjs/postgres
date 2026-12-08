@@ -62,19 +62,21 @@ export interface GuardedActors<TValue> {
 export const storedIdsOf = (shape: ActorShape, value: unknown): readonly string[] =>
   actorIdsOf(shape, value).map(escapedText);
 
+/** What a write's values are mapped by: each value by its own shape, its ids as the column keeps them. */
+export type Guarding = (shape: ActorShape, value: unknown) => GuardedActors<unknown>;
+
 /**
- * The values of one write mapped by the write guard, each by its own shape; the guard reads the tenant's rewrites once.
- * An anonymised actor never comes back under its id; a tenant whose rewrites this instance cannot read refuses
- * (`ActorKeyMismatchError`), and one with rewrites and no key bound too (`ActorKeyMissingError`) — the core's rules.
+ * The write guard of one write: it reads the tenant's rewrites once, for the ids of every part. An anonymised actor never
+ * comes back under its id; a tenant whose rewrites this instance cannot read refuses (`ActorKeyMismatchError`), and one
+ * with rewrites and no key bound too (`ActorKeyMissingError`) — the core's rules.
  */
-export async function guardedWrite(
+export async function guardingOf(
   client: Queryable,
   tenantId: string,
   parts: readonly (readonly [ActorShape, unknown])[],
-): Promise<readonly GuardedActors<unknown>[]> {
+): Promise<Guarding> {
   const actors = actorsOfClient(client);
-  if (actors === undefined)
-    return parts.map(([shape, value]) => ({ value, ids: storedIdsOf(shape, value) }));
+  if (actors === undefined) return (shape, value) => ({ value, ids: storedIdsOf(shape, value) });
   await lockedSharedForActors(client, tenantId);
   const ring = actors.keyring;
   const hashes =
@@ -87,10 +89,20 @@ export async function guardedWrite(
     await firstRowOf(client, BOOK, [tenantId, ring?.keyChecks() ?? [], hashes]),
   );
   const guard = new ActorGuard(bookOf(book), (): ActorGuardKeys | undefined => ring);
-  return parts.map(([shape, value]) => {
+  return (shape, value) => {
     const guarded = guard.value(tenantId, shape, value);
     return { value: guarded, ids: storedIdsOf(shape, guarded) };
-  });
+  };
+}
+
+/** The values of one write mapped by the write guard, each by its own shape. */
+export async function guardedWrite(
+  client: Queryable,
+  tenantId: string,
+  parts: readonly (readonly [ActorShape, unknown])[],
+): Promise<readonly GuardedActors<unknown>[]> {
+  const guarding = await guardingOf(client, tenantId, parts);
+  return parts.map(([shape, value]) => guarding(shape, value));
 }
 
 /** The one value of a write, guarded. */
@@ -100,8 +112,8 @@ export async function guardedValue<TValue>(
   shape: ActorShape,
   value: TValue,
 ): Promise<GuardedActors<TValue>> {
-  const [one] = await guardedWrite(client, tenantId, [[shape, value]]);
-  return { value: one?.value as TValue, ids: one?.ids ?? [] };
+  const guarded = (await guardingOf(client, tenantId, [[shape, value]]))(shape, value);
+  return { value: guarded.value as TValue, ids: guarded.ids };
 }
 
 /** The rewrite table's answers, read once, as the guard's synchronous book. */

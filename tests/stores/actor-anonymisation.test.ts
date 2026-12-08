@@ -7,6 +7,8 @@ import {
   lockedSharedForActors,
 } from "../../src/stores/actors/actor-locks.js";
 import {
+  ANONYMISE_BATCH,
+  ANSWERS_ACTORS,
   anonymisedActor,
   PAUSES_ACTORS,
   NOTICES_ACTORS,
@@ -316,5 +318,93 @@ describe("guardedPause", () => {
 
     expect("answer" in guarded.pause).toBe(false);
     expect(guarded.ids).toEqual(["ann", "bob"]);
+  });
+});
+
+describe("anonymiseActor, what refuses it and where its batches go on", () => {
+  it("the tenant's lock never got: nothing is recorded and the retry is asked for, naming the lock", async () => {
+    const { pool, sent } = scriptedPool((sql) =>
+      sql.includes("pg_try_advisory_xact_lock") ? [{ got: false }] : undefined,
+    );
+
+    await expect(anonymisedActor(pool, [PAUSES_ACTORS], REQUEST)).rejects.toThrow(
+      "the actor lock of the tenant stayed taken by writes in flight: the anonymisation is retried",
+    );
+
+    expect(sent.some(({ sql }) => sql.startsWith("INSERT INTO agboss_actor_rewrites"))).toBe(false);
+    expect(sent.filter(({ sql }) => sql.includes("pg_try_advisory_xact_lock"))).toHaveLength(600);
+    expect(sent.find(({ sql }) => sql.includes("pg_try_advisory_xact_lock"))?.sql).toContain(
+      "'agboss_actors:'",
+    );
+  });
+
+  it("a row the update did not change is refused, naming its table", async () => {
+    const { pool } = scriptedPool((sql) => {
+      if (sql.includes("pg_try_advisory_xact_lock")) return [{ got: true }];
+      if (sql.startsWith("SELECT pause_id, record FROM agboss_pauses"))
+        return [{ pause_id: "p-1", record: { assignees: ["ann"], trail: [] } }];
+      return undefined;
+    });
+
+    await expect(anonymisedActor(pool, [PAUSES_ACTORS], REQUEST)).rejects.toThrow(
+      "the agboss_pauses row of an anonymised actor could not be written",
+    );
+  });
+
+  it("the pseudonym's rows are read after the last key of the batch before, a full batch asks for the next", async () => {
+    const keys = (index: number) => ({
+      root_execution_id: "root",
+      step_key: `s-${String(index).padStart(4, "0")}`,
+    });
+    const full = Array.from({ length: ANONYMISE_BATCH }, (_, index) => ({
+      ...keys(index),
+      record: JSON.stringify({ actor: { id: "anon:1", orgId: "o" } }),
+    }));
+    const seen: (readonly unknown[])[] = [];
+    const { pool } = scriptedPool((sql, values) => {
+      if (sql.includes("pg_try_advisory_xact_lock")) return [{ got: true }];
+      if (sql.startsWith("SELECT root_execution_id, step_key, record")) {
+        seen.push(values);
+        return values[1] === "anon:1" && values.length === 2 ? full : [];
+      }
+      if (sql.startsWith("UPDATE")) return [{}];
+      return undefined;
+    });
+
+    await anonymisedActor(pool, [ANSWERS_ACTORS], {
+      ...REQUEST,
+      rewrite: { ...REQUEST.rewrite, anonymiseOrgId: true },
+    });
+
+    const lastKey = full.at(-1);
+    expect(seen.map((values) => values.slice(1))).toEqual([
+      ["ann"],
+      ["anon:1"],
+      ["anon:1", lastKey?.root_execution_id, lastKey?.step_key],
+    ]);
+  });
+});
+
+describe("the walkers of the pause record column", () => {
+  const map = { id: (id: string) => id, org: (org: string) => org };
+  const [column] = PAUSES_ACTORS.columns;
+
+  it("a record that is no object, or has no answer, is walked and read for its ids without an answer", () => {
+    expect(column?.walk(null, map)).toBeNull();
+    expect(column?.ids(null)).toEqual([]);
+    expect(column?.ids({ assignees: ["ann"], trail: [] })).toEqual(["ann"]);
+    expect(column?.walk({ assignees: ["ann"], trail: [] }, map)).not.toHaveProperty("answer");
+  });
+
+  it("a record with an answer: its actor is walked by the answer's shape, and its id is named once with the others", () => {
+    const record = { assignees: ["ann"], trail: [], answer: { actor: { id: "ann" } } };
+
+    expect(column?.ids(record)).toEqual(["ann"]);
+    expect(column?.ids({ ...record, answer: { actor: { id: "bob" } } })).toEqual(["ann", "bob"]);
+    expect(column?.walk(record, { ...map, id: (id) => `<${id}>` })).toEqual({
+      assignees: ["<ann>"],
+      trail: [],
+      answer: { actor: { id: "<ann>" } },
+    });
   });
 });
