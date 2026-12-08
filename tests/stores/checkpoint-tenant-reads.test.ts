@@ -202,3 +202,59 @@ describe("eraseData", () => {
     expect(left.rows).toEqual([{ tenant_id: "t-keep" }]);
   });
 });
+
+describe("the config a call answers and the checkpoint it reads back", () => {
+  it("a config with no namespace reads the checkpoint of the empty one", async () => {
+    const s = saver();
+    const config: RunnableConfig = { configurable: { thread_id: "no-ns" } };
+    await s.put(
+      config,
+      { ...emptyCheckpoint(), id: "c1" },
+      { source: "loop", step: 1, parents: {} },
+      {},
+    );
+
+    expect((await s.getTuple(config))?.checkpoint.id).toBe("c1");
+    expect((await s.getTuple(at("no-ns")))?.checkpoint.id).toBe("c1");
+  });
+
+  it("the config put answers names the tenant and the root only when the caller named them", async () => {
+    const bare = await put("answer-bare");
+    const named = await put("answer-named", "t-answer", "r-answer");
+
+    expect(bare).toStrictEqual({
+      configurable: { thread_id: "answer-bare", checkpoint_ns: "", checkpoint_id: "c-answer-bare" },
+    });
+    expect(named).toStrictEqual({
+      configurable: {
+        thread_id: "answer-named",
+        checkpoint_ns: "",
+        checkpoint_id: "c-answer-named",
+        tenant_id: "t-answer",
+        root_execution_id: "r-answer",
+      },
+    });
+  });
+
+  it("the versions of channels, numbers or texts, and of what each node saw, come back as they were put", async () => {
+    const s = saver();
+    const checkpoint = {
+      ...emptyCheckpoint(),
+      id: "c-versions",
+      channel_values: { a: 1 },
+      channel_versions: { a: 3, b: "00000000000000000000000000000004.5" },
+      versions_seen: { node: { a: 3, b: "00000000000000000000000000000004.5" } },
+    };
+    await s.put(
+      at("versions"),
+      checkpoint,
+      { source: "loop", step: 1, parents: {} },
+      checkpoint.channel_versions,
+    );
+
+    const tuple = await s.getTuple(at("versions"));
+
+    expect(tuple?.checkpoint.channel_versions).toEqual(checkpoint.channel_versions);
+    expect(tuple?.checkpoint.versions_seen).toEqual(checkpoint.versions_seen);
+  });
+});
