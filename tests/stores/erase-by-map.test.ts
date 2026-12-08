@@ -1,4 +1,4 @@
-import { ErasureKind } from "@agboss/core";
+import { DataKey, DataKind, ErasureAction, ErasureKind } from "@agboss/core";
 import { describe, expect, it } from "vitest";
 import { erasedByMap } from "../../src/stores/erasure/erase-by-map.js";
 import {
@@ -124,5 +124,70 @@ describe("an erasure by the data map", () => {
 
     expect(sent.every(({ sql }) => !sql.includes("ann_%") && !sql.includes("LIKE"))).toBe(true);
     expect(sent.some(({ values }) => values.includes("ann_%'; DROP"))).toBe(true);
+  });
+});
+
+describe("what an erasure does to each kind of collection and says of it", () => {
+  const map = {
+    collections: {
+      agboss_a: {
+        erasure: ErasureAction.Delete,
+        keys: { [DataKey.Tenant]: "tenant_id" },
+        columns: { tenant_id: DataKind.None, body: DataKind.Payload },
+      },
+      agboss_b: {
+        erasure: ErasureAction.PayloadTombstone,
+        keys: { [DataKey.Tenant]: "tenant_id" },
+        columns: { tenant_id: DataKind.None, body: DataKind.Payload },
+      },
+      agboss_c: {
+        erasure: ErasureAction.ClearField,
+        keys: { [DataKey.Tenant]: "tenant_id" },
+        columns: {
+          tenant_id: DataKind.None,
+          first: DataKind.Payload,
+          second: DataKind.Payload,
+          who: DataKind.Identity,
+          kept: DataKind.None,
+        },
+      },
+      agboss_d: {
+        erasure: ErasureAction.Keep,
+        keys: { [DataKey.Tenant]: "tenant_id" },
+        columns: { tenant_id: DataKind.None },
+      },
+    },
+  };
+
+  it("a delete deletes, a tombstone marks the rows it has not marked, a clear nulls the payload columns only; each is counted under its own heading", async () => {
+    const { pool, sent } = recordedPool([[{}, {}, {}], [{}, {}], [{}]]);
+
+    const result = await erasedByMap(pool, map, { kind: ErasureKind.Tenant, tenantId: "acme" });
+
+    expect(sent.map(({ sql, values }) => [squeezed(sql), values])).toEqual([
+      ["DELETE FROM agboss_a WHERE tenant_id = $1", ["acme"]],
+      ["UPDATE agboss_b SET erased = true WHERE tenant_id = $1 AND NOT erased", ["acme"]],
+      ["UPDATE agboss_c SET first = NULL, second = NULL WHERE tenant_id = $1", ["acme"]],
+    ]);
+    expect(result).toEqual({
+      erased: { agboss_a: 3 },
+      tombstoned: { agboss_b: 2 },
+      cleared: { agboss_c: 1 },
+      notSelected: [],
+    });
+  });
+
+  it("a collection the scope's keys cannot select is said, not touched", async () => {
+    const { pool, sent } = recordedPool();
+
+    const result = await erasedByMap(pool, map, {
+      kind: ErasureKind.Owner,
+      tenantId: "acme",
+      ownerId: "ann",
+    });
+
+    expect(sent.filter(({ sql }) => !sql.startsWith("SELECT"))).toEqual([]);
+    expect(result.notSelected).toEqual(["agboss_a", "agboss_b", "agboss_c"]);
+    expect(result).toMatchObject({ erased: {}, tombstoned: {}, cleared: {} });
   });
 });
