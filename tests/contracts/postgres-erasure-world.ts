@@ -87,6 +87,13 @@ async function rawRowsOf(url: string): Promise<readonly RawRow[]> {
 export function postgresErasureTarget(database: TestDatabase): ErasureContractTarget {
   return {
     name: "PostgreSQL",
+    // the core set names SQLite's collections; PostgreSQL's pause notices live in agboss_pause_notices
+    unplantable: new Map([
+      [
+        "agboss_pause_notices.problem",
+        "the fixed code of the last failure (never a message): set by a failed delivery of a notice, no text a person wrote can be in it",
+      ],
+    ]),
     reset: async () => {
       await truncateAll(database.url());
     },
