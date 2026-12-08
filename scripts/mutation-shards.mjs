@@ -147,7 +147,7 @@ export const SHARDS = {
     ],
     tests: [
       CONFORMANCE,
-      "tests/stores/{execution-record*,minted-thread,pause-answer-text}.test.ts",
+      "tests/stores/{execution-record*,minted-thread,pause-answer-text,build-store}.test.ts",
     ],
   },
   // the erasure state of the lease store (agbossjs/agboss#1471): the job's epoch and lease (one conditional UPDATE each), the

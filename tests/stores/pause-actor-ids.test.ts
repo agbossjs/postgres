@@ -1,0 +1,143 @@
+import { ActorKeyring, ErasureKind, type PauseRecord } from "@agboss/core";
+import { describe, expect, it } from "vitest";
+import { onSchema, testDatabase } from "../support/database.js";
+import {
+  APPROVED,
+  NINE,
+  RECIPIENTS,
+  expiringPauseOf,
+  instanceOn,
+  pauseOf,
+} from "./pause-fixtures.js";
+import { pausedRun } from "./stored-rows.fixtures.js";
+
+/**
+ * The `actor_ids` column of every row a pause store writes (agbossjs/agboss#1471, decision 118): the index an anonymisation
+ * finds the rows by. Each write path of a pause, its mailboxes and its paused run leaves the ids its columns name now, so
+ * no row an actor is named in is missed.
+ */
+const database = testDatabase();
+const store = () => instanceOn(database.url());
+const sql = async (text: string, values: unknown[] = []): Promise<Record<string, unknown>[]> =>
+  (await onSchema(database.url(), text, values)).rows as Record<string, unknown>[];
+const idsOfPause = async (pauseId: string) =>
+  (await sql("SELECT actor_ids FROM agboss_pauses WHERE pause_id = $1", [pauseId]))[0]?.actor_ids;
+const assigned = (pauseId: string, assignees: string[]): PauseRecord => ({
+  ...expiringPauseOf(pauseId),
+  assignees,
+});
+
+describe("a pause's actor ids", () => {
+  it("are those of its assignees when it is opened, and again after each change of it", async () => {
+    const pauses = store();
+    await pauses.findOrCreateByStepKey(assigned("ids-open", ["ann", "bob"]));
+    expect(await idsOfPause("ids-open")).toEqual(["ann", "bob"]);
+
+    await pauses.markSentByTenantIdAndPauseId("default", "ids-open", RECIPIENTS);
+    expect(await idsOfPause("ids-open")).toEqual(["ann", "bob"]);
+    await pauses.remindByTenantIdAndPauseId("default", "ids-open", NINE, RECIPIENTS);
+    expect(await idsOfPause("ids-open")).toEqual(["ann", "bob"]);
+  });
+
+  it("are the assignees' and the answering actor's once resolved", async () => {
+    const pauses = store();
+    await pauses.findOrCreateByStepKey(assigned("ids-resolved", ["ann"]));
+
+    await pauses.resolveByTenantIdAndPauseId("default", "ids-resolved", APPROVED, NINE, RECIPIENTS);
+
+    expect(((await idsOfPause("ids-resolved")) as string[]).slice().sort()).toEqual([
+      "ann",
+      "manager-17",
+    ]);
+  });
+
+  it("a pause that names nobody has none", async () => {
+    await store().findOrCreateByStepKey(pauseOf("ids-none"));
+
+    expect(await idsOfPause("ids-none")).toEqual([]);
+  });
+});
+
+describe("a mailbox's actor ids", () => {
+  it("are its recipient, whatever its notices name, for each recipient the pause is sent to", async () => {
+    const pauses = store();
+    await pauses.findOrCreateByStepKey(assigned("ids-mail", ["ann"]));
+
+    await pauses.markSentByTenantIdAndPauseId("default", "ids-mail", RECIPIENTS);
+
+    const rows = await sql(
+      "SELECT recipient, actor_ids FROM agboss_pause_notices WHERE pause_id = 'ids-mail' ORDER BY recipient",
+    );
+    expect(rows.length).toBeGreaterThan(0);
+    for (const row of rows) expect(row.actor_ids).toContain(row.recipient);
+  });
+});
+
+describe("a paused run's actor ids", () => {
+  it("are those its pending pauses name", async () => {
+    const pauses = store();
+    const run = {
+      ...pausedRun,
+      tenantId: "ids-run",
+      threadId: "ids-thread",
+      runId: "run-1",
+      pending: [
+        { ...(pausedRun.pending as Record<string, unknown>[])[0], assignees: ["ann", "cat"] },
+      ],
+    };
+    await sql(
+      `INSERT INTO agboss_paused_executions (tenant_id, thread_id, run_id, run, workflow_version, config_hash, paused_at)
+       VALUES ('ids-run', 'ids-thread', 'run-1', $1, '1.0.0', 'h', now())`,
+      [JSON.stringify(run)],
+    );
+    const found = await pauses.findByTenantIdAndThreadId("ids-run", "ids-thread");
+    if (found === undefined) throw new Error("the run was not stored");
+
+    await pauses.save({ run: found.run, workflowVersion: "1.0.0", configHash: "h" });
+
+    expect(
+      (
+        await sql("SELECT actor_ids FROM agboss_paused_executions WHERE thread_id = 'ids-thread'")
+      )[0]?.actor_ids,
+    ).toEqual(["ann", "cat"]);
+  });
+});
+
+describe("the members of the pause store", () => {
+  it("eraseData erases the tenant's pauses, openPausesOf finds the pending pauses naming an actor, the key and the anonymisation are the connection's", async () => {
+    const pauses = store();
+    await pauses.findOrCreateByStepKey({ ...assigned("mem-1", ["ann"]), tenantId: "mem-erase" });
+    await pauses.findOrCreateByStepKey({
+      ...assigned("mem-2", ["ann", "bob"]),
+      tenantId: "mem-keep",
+    });
+    expect(await pauses.openPausesOf("mem-keep", "ann")).toEqual([
+      { pauseId: "mem-2", isSoleAssignee: false },
+    ]);
+    const ring = new ActorKeyring({ key: "pause-key" });
+    const [lookupHash = ""] = ring.lookupHashesOf("mem-keep", "ann");
+
+    pauses.bindActorKeyring(ring);
+    const counts = await pauses.anonymiseActor({
+      tenantId: "mem-keep",
+      actorId: "ann",
+      keyring: ring,
+      rewrite: {
+        lookupHash,
+        pseudonym: "anon:5",
+        anonymiseOrgId: false,
+        keyChecks: ring.keyChecks(),
+      },
+    });
+    await pauses.eraseData({
+      scope: { kind: ErasureKind.Tenant, tenantId: "mem-erase" },
+    } as Parameters<typeof pauses.eraseData>[0]);
+
+    expect(counts).toMatchObject({ agboss_pauses: 1 });
+    expect(
+      await sql(
+        "SELECT tenant_id, actor_ids FROM agboss_pauses WHERE pause_id IN ('mem-1', 'mem-2')",
+      ),
+    ).toEqual([{ tenant_id: "mem-keep", actor_ids: ["anon:5", "bob"] }]);
+  });
+});
