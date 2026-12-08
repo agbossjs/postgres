@@ -13,6 +13,12 @@ import { connectionTo } from "../support/stores.js";
  * dumped.
  */
 const database = testDatabase();
+const NO_FILTER = {
+  threadId: undefined,
+  namespace: undefined,
+  checkpointId: undefined,
+  before: undefined,
+};
 const saver = () => new PostgresCheckpointSaver(connectionTo(database.url()));
 
 const at = (threadId: string, extra: Record<string, unknown> = {}): RunnableConfig => ({
@@ -33,7 +39,7 @@ async function put(thread: string, tenant?: string, root?: string, id = `c-${thr
 
 describe("the statement of a list", () => {
   it("is the tenant's rows alone, each filter given numbered after it, newest first", () => {
-    const bare = listQueryOf("acme", {});
+    const bare = listQueryOf("acme", NO_FILTER);
     expect(bare.sql).toMatch(
       / FROM agboss_checkpoints WHERE tenant_id = \$1 ORDER BY checkpoint_id DESC$/u,
     );
@@ -50,7 +56,7 @@ describe("the statement of a list", () => {
     );
     expect(all.values).toEqual(["acme", "t", "n", "c", "b"]);
 
-    const some = listQueryOf("acme", { namespace: "", before: "b" });
+    const some = listQueryOf("acme", { ...NO_FILTER, namespace: "", before: "b" });
     expect(some.sql).toMatch(
       / WHERE tenant_id = \$1 AND checkpoint_ns = \$2 AND checkpoint_id < \$3 /u,
     );
