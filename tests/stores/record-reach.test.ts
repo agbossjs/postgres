@@ -61,7 +61,9 @@ describe("reachedRuns", () => {
       await reachedRuns(pool, scope, { limit: 1 });
 
     for (const { sql } of sent) {
-      expect(sql).toContain('ORDER BY r.run_id COLLATE "C"');
+      // the run id by code point, as the selected column: a SELECT DISTINCT orders by what it selects only
+      expect(sql).toContain('SELECT DISTINCT r.run_id COLLATE "C" AS run');
+      expect(sql).toContain("ORDER BY run LIMIT");
       expect(sql).not.toContain("OFFSET");
     }
   });
