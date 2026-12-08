@@ -4,11 +4,13 @@ import { ZodError } from "zod";
 import { afterEach, describe, expect, it } from "vitest";
 import {
   migratePostgres,
+  PostgresSchemaIncompatibleError,
   PostgresSchemaMissingError,
   PostgresSchemaTooNewError,
 } from "../../src/index.js";
 import { migrationsIn, type MigrationFile } from "../../src/migrations/files.js";
-import { migrateWith } from "../../src/migrations/migrate.js";
+import { assertSameBaseline } from "../../src/migrations/history.js";
+import { MIGRATION_LOCK_KEY, migrateWith } from "../../src/migrations/migrate.js";
 import { checkSchema } from "../../src/migrations/schema-check.js";
 import { BlackholeProxy } from "../support/blackhole-proxy.js";
 import { createSchema, dropSchema, onSchema, serverUrl } from "../support/database.js";
@@ -215,6 +217,65 @@ describe("checkSchema: a connection lost during the read", () => {
       expect(pool.totalCount).toBe(0);
     } finally {
       process.off("uncaughtException", onUncaught);
+    }
+  });
+});
+
+describe("checkSchema: the baseline and the lock", () => {
+  it("a history whose first migration is another release's baseline is refused, whatever the versions", async () => {
+    const { url } = await fresh();
+    await migrateWith({ url }, upTo(2));
+    const sql = migrationsIn()[0]?.sql ?? "";
+    const renamed = migrationsIn(
+      migrationsFolder({
+        "0001_baseline_0_1_2.sql": null,
+        "0001_baseline.sql": sql,
+        ...LATER,
+      }),
+    );
+
+    const error = await rejectionOf(
+      checkSchema({ url, pool: poolOf(url), schemaSetup: SchemaSetup.Check, files: renamed }),
+    );
+
+    expect(error).toBeInstanceOf(PostgresSchemaIncompatibleError);
+  });
+
+  it("assertSameBaseline names no baseline of an empty list, a missing history or a version 1 that is the same file", () => {
+    const [baseline] = migrationsIn();
+    if (baseline === undefined) throw new Error("the package has no migration");
+    const applied = (name: string) => ({ version: 1, name, checksum: "c" });
+
+    expect(() => {
+      assertSameBaseline([], [applied("anything")]);
+    }).not.toThrow();
+    expect(() => {
+      assertSameBaseline([baseline], []);
+    }).not.toThrow();
+    expect(() => {
+      assertSameBaseline([baseline], [applied(baseline.name)]);
+    }).not.toThrow();
+    expect(() => {
+      assertSameBaseline([baseline], [applied("other")]);
+    }).toThrow(PostgresSchemaIncompatibleError);
+  });
+
+  it("a migrating start gives the migration lock back to the pool's client: another session takes it at once", async () => {
+    const { schema, url } = await fresh();
+    const pool = poolOf(url);
+
+    await checkSchema({ url, pool, schemaSetup: SchemaSetup.MigrateOnStart, files: ALL });
+
+    const other = new pg.Client({ connectionString: url });
+    await other.connect();
+    try {
+      const { rows } = await other.query<{ got: boolean }>(
+        "SELECT pg_try_advisory_lock($1, hashtext($2)) AS got",
+        [MIGRATION_LOCK_KEY, schema],
+      );
+      expect(rows[0]?.got).toBe(true);
+    } finally {
+      await other.end();
     }
   });
 });
