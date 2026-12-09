@@ -63,19 +63,13 @@ async function stamped(client: pg.PoolClient, stamp: BuildStamp): Promise<StampO
 /** The keyset of a stranded page: `["tenant", "root"]` of the last item of the page before. */
 const Keyset = z.tuple([z.string(), z.string()]);
 
-const safeJson = (text: string): unknown => {
-  try {
-    return JSON.parse(text) as unknown;
-  } catch {
-    return undefined;
-  }
-};
-
 function keysetOf(after: string | undefined): readonly [string, string] | undefined {
   if (after === undefined) return undefined;
-  const parsed = Keyset.safeParse(safeJson(after));
-  if (!parsed.success) throw new RangeError("the cursor is not one a stranded-roots page gave");
-  return parsed.data;
+  try {
+    return Keyset.parse(JSON.parse(after));
+  } catch (error) {
+    throw new RangeError("the cursor is not one a stranded-roots page gave", { cause: error });
+  }
 }
 
 const STRANDED = `SELECT b.tenant_id, b.root_execution_id, b.latest_build_id, b.latest_snapshot_hash, b.latest_build_sequence

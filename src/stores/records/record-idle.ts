@@ -167,13 +167,13 @@ async function isThreadEnded(
 }
 
 /** The sweep's cursors, one per workflow: kept by the store that owns the sweep, for as long as it lives. */
-export const newIdleCursors = (): Map<string, ScannedThread> => new Map();
+export const newIdleCursors = (): Map<string, ScannedThread | undefined> => new Map();
 
 /** One look at one workflow: pages from its cursor until it removed enough or read enough. */
 async function lookAt(
   pool: pg.Pool,
   look: { readonly workflow: string; readonly cutoff: Date; readonly isEnded: IsRunEnded },
-  cursors: Map<string, ScannedThread>,
+  cursors: Map<string, ScannedThread | undefined>,
 ): Promise<number> {
   const { workflow, cutoff, isEnded } = look;
   let removed = 0;
@@ -187,13 +187,13 @@ async function lookAt(
       if (await removeThread(pool, thread, { workflow, cutoff, runs })) removed += 1;
     }
     scanned += page.length;
-    const last = page.at(-1);
-    if (page.length < THREADS_PER_LOOK || last === undefined) {
+    if (page.length < THREADS_PER_LOOK) {
       cursors.delete(workflow);
       return removed;
     }
-    after = last;
-    cursors.set(workflow, last);
+    // a full page is never empty: the thread it ended with is where the next page starts
+    after = page.at(-1);
+    cursors.set(workflow, after);
   }
   return removed;
 }
@@ -203,7 +203,7 @@ export async function deleteIdleThreads(
   pool: pg.Pool,
   cutoffs: ReadonlyMap<string, Date>,
   isEnded: IsRunEnded,
-  cursors: Map<string, ScannedThread>,
+  cursors: Map<string, ScannedThread | undefined>,
 ): Promise<number> {
   let removed = 0;
   for (const [workflow, cutoff] of cutoffs)

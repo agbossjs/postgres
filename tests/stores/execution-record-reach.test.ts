@@ -43,6 +43,16 @@ const seed = async (tenant: string) => {
 };
 
 describe("reachedRuns", () => {
+  it("the cursor of a page is its last run, whatever its size", async () => {
+    await thread("rr-4", "th-cat", "cat");
+    for (const run of ["r1", "r2", "r3", "r4", "r5"]) await record("rr-4", "th-cat", run, run);
+
+    const page = await pageOf({ kind: ErasureKind.Owner, tenantId: "rr-4", ownerId: "cat" }, 3);
+
+    expect(page.items.map((item) => item.runId)).toEqual(["r1", "r2", "r3"]);
+    expect(page.next).toBe("r3");
+  });
+
   it("an owner's runs: each once, those of its threads only, a run with no id left out, in byte order", async () => {
     await seed("rr-1");
     await thread("rr-1b", "th-ann-1", "ann");
