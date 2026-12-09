@@ -260,6 +260,28 @@ describe("the cluster mirror (agbossjs/agboss#1321e)", () => {
     expect((await leases.pauseOf(TREE("mirror-reclaim"))).fencedThroughToken).toBe(4);
   });
 
+  it("a reclaim of a lease the row is ahead of changes no fence", async () => {
+    const { leases } = leasesOn();
+    await leases.requestPause(TREE("mirror-behind"), { mode: InterruptMode.Immediate });
+    await leases.syncClusterLease(leaseOf("mirror-behind", 5), { isReclaim: false });
+    const fenced = (await leases.pauseOf(TREE("mirror-behind"))).fencedThroughToken;
+
+    const behind = await leases.syncClusterLease(leaseOf("mirror-behind", 2), { isReclaim: true });
+
+    expect(behind).toEqual({ outcome: ClusterLeaseSyncOutcome.Behind, rowToken: 5 });
+    expect((await leases.pauseOf(TREE("mirror-behind"))).fencedThroughToken).toBe(fenced);
+  });
+
+  it("the marks of a tree with a pause and no hold name no hold, not even an absent one", async () => {
+    const { leases } = leasesOn();
+    await leases.requestPause(TREE("marks-plain"), { mode: InterruptMode.AfterStep, reason: "r" });
+
+    expect(await leases.markedOf(TREE("marks-plain"))).toStrictEqual({
+      isCancelRequested: false,
+      pause: { mode: InterruptMode.AfterStep, reason: "r" },
+    });
+  });
+
   it("a released row at the token is behind; the holder's own end, released or retired, keeps the others' rows", async () => {
     const { leases } = leasesOn();
     await leases.syncClusterLease(leaseOf("mirror-2", 1));

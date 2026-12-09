@@ -106,5 +106,6 @@ export const saveValuesOf = (
   ...[key.scopeKey, escapedText(key.idempotencyKey), key.name, key.tenantId, rootExecutionId],
   key.businessKey === undefined ? null : escapedText(key.businessKey),
   ...[record.status, record.attempt, escapedText(record.attemptOwner), storedJsonOf(record)],
-  ...[key.ownerId ?? null, key.threadId ?? null],
+  // a key the call has not is bound as the driver binds `undefined`: NULL
+  ...[key.ownerId, key.threadId],
 ];

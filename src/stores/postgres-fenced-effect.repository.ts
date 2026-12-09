@@ -38,12 +38,8 @@ const ResultRow = z.object({
 /** What a business key's row keeps of the key that wrote it, for the core's `replayedFromOf`. */
 const FactsRow = z.object({ fingerprint: z.string().nullable(), origin: z.unknown() });
 
-/** The tree the key's write belongs to, and who owns it: the keys a tombstone selects by (agbossjs/agboss#1471). */
-const keysOf = (key: EffectKey) => [
-  cancelTreeOf(key).rootExecutionId,
-  key.ownerId ?? null,
-  key.threadId ?? null,
-];
+/** The tree the key's write belongs to, and who owns it: the keys a tombstone selects by (agbossjs/agboss#1471); a key it has not is bound as the driver binds `undefined`: NULL. */
+const keysOf = (key: EffectKey) => [cancelTreeOf(key).rootExecutionId, key.ownerId, key.threadId];
 
 /**
  * A business key's row (agbossjs/agboss#508), locked for the transaction first: its key is one for
