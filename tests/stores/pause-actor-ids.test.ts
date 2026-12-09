@@ -1,4 +1,5 @@
 import { ActorKeyring, ErasureKind, type PauseRecord } from "@agboss/core";
+import { PauseNoticeKind } from "@agboss/core/stores";
 import { describe, expect, it } from "vitest";
 import { onSchema, testDatabase } from "../support/database.js";
 import {
@@ -246,5 +247,40 @@ describe("a replacement, the poll scan and an erased tree", () => {
     await expect(
       pauses.findOrCreateByStepKey({ ...pauseOf("er-2"), tenantId: "er-pause" }),
     ).rejects.toThrow(/openPause/u);
+  });
+});
+
+describe("the notices of a mailbox and an actor anonymised meanwhile", () => {
+  it("name the pseudonym of an actor in their assignees, never its id, and index it", async () => {
+    const pauses = store();
+    const ring = new ActorKeyring({ key: "notice-key" });
+    pauses.bindActorKeyring(ring);
+    await pauses.findOrCreateByStepKey({ ...pauseOf("g-1"), tenantId: "guard" });
+    await pauses.markSentByTenantIdAndPauseId("guard", "g-1", RECIPIENTS);
+    await sql(
+      `INSERT INTO agboss_actor_rewrites (tenant_id, lookup_hash, pseudonym, anonymise_org_id, key_checks)
+       VALUES ('guard', $1, 'anon:7', false, $2::text[])`,
+      [ring.lookupHashesOf("guard", "ann")[0], [...ring.keyChecks()]],
+    );
+
+    await pauses.noticeOnceByTenantIdAndPauseId(
+      "guard",
+      "g-1",
+      PauseNoticeKind.JoinFailed,
+      { assignees: ["ann", "bob"] },
+      NINE,
+      RECIPIENTS,
+    );
+
+    const mailboxes = await sql(
+      "SELECT notices::text AS notices, actor_ids FROM agboss_pause_notices WHERE pause_id = 'g-1'",
+    );
+    expect(mailboxes.length).toBeGreaterThan(0);
+    for (const mailbox of mailboxes) {
+      expect(String(mailbox.notices)).not.toContain('"ann"');
+      expect(String(mailbox.notices)).toContain('["anon:7", "bob"]');
+      expect(mailbox.actor_ids).toEqual(expect.arrayContaining(["anon:7", "bob"]));
+      expect(mailbox.actor_ids).not.toContain("ann");
+    }
   });
 });

@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
+import { lockedOn } from "../../src/stores/builds/build-registration.js";
 import { onSchema, testDatabase } from "../support/database.js";
 import { recordsOn } from "../support/stores.js";
+import { scriptedPool } from "./recorded-pool.js";
 
 /**
  * The build and snapshot store on a real PostgreSQL (agbossjs/agboss#1465): ranks are assigned one
@@ -257,6 +259,11 @@ describe("the build store, what it reads and refuses", () => {
         new RangeError("the cursor is not one a stranded-roots page gave"),
       );
     expect(await builds.strandedRoots({ ...query, after: '["t","r"]' })).toEqual({ items: [] });
+    const refused = await builds
+      .strandedRoots({ ...query, after: "not json" })
+      .catch((error: unknown) => error);
+    expect(refused).toBeInstanceOf(RangeError);
+    expect((refused as RangeError).cause).toBeInstanceOf(Error);
   });
 });
 
@@ -264,4 +271,17 @@ const ref = (build: { buildId: string; snapshotHash: string; buildSequence: numb
   buildId: build.buildId,
   snapshotHash: build.snapshotHash,
   buildSequence: build.buildSequence,
+});
+
+describe("the application's lock", () => {
+  it("is one named lock of the application, taken in the transaction", async () => {
+    const { pool, sent } = scriptedPool(() => undefined);
+
+    await lockedOn(pool, "lock-app");
+
+    expect(sent[0]?.sql).toContain(
+      "pg_advisory_xact_lock(hashtextextended('agboss_builds:' || $1::text, 0))",
+    );
+    expect(sent[0]?.values).toEqual(["lock-app"]);
+  });
 });
