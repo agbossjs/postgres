@@ -46,16 +46,21 @@ export const HoldColumns = z.object({
   hold_epoch: z.number(),
 });
 
-/** The hold a row carries; `undefined` when the tree is not held. */
+/** The columns of a row that is held: a reason and a time. */
+const HeldColumns = HoldColumns.extend({ hold_reason: z.enum(HoldReason), held_ms: z.number() });
+
+const heldOf = (row: z.infer<typeof HeldColumns>): FrameworkHold => ({
+  reason: row.hold_reason,
+  ...(row.hold_build === null ? {} : { heldByBuildId: row.hold_build }),
+  heldAt: row.held_ms,
+  liftAt: row.lift_ms,
+  holdEpoch: row.hold_epoch,
+});
+
+/** The hold a row carries; `undefined` when the tree is not held (no reason, or no time). */
 export function holdOfRow(row: z.infer<typeof HoldColumns>): FrameworkHold | undefined {
-  if (row.hold_reason === null || row.held_ms === null) return undefined;
-  return {
-    reason: row.hold_reason,
-    ...(row.hold_build === null ? {} : { heldByBuildId: row.hold_build }),
-    heldAt: row.held_ms,
-    liftAt: row.lift_ms,
-    holdEpoch: row.hold_epoch,
-  };
+  const held = HeldColumns.safeParse(row);
+  return held.success ? heldOf(held.data) : undefined;
 }
 
 const LOCKED = `SELECT ${HOLD_COLUMNS} FROM agboss_tree_fences
@@ -97,10 +102,10 @@ export async function raiseHold(
   ]);
   if (!wasHeld && raise.transition !== undefined)
     await appendStatus(client, raise.transition, raise.at);
-  const held = await readHold(client, tree);
-  // the upsert above leaves a hold on the row: finding none is damage, never a state
-  if (held === undefined) throw new Error("the hold just raised is not on its lease row");
-  return held;
+  // the statement above leaves a hold on the row: reading it back is reading it held
+  return heldOf(
+    HeldColumns.parse(await firstRowOf(client, LOCKED, [tree.tenantId, tree.rootExecutionId])),
+  );
 }
 
 /** Latches the lift's start once; the hold with its `liftAt`, `undefined` for a tree not held. */
@@ -130,7 +135,7 @@ export async function clearHold(client: PoolClient, tree: Tree, clear: Write): P
   if (clear.transition !== undefined) await appendStatus(client, clear.transition, clear.at);
 }
 
-const HeldRow = HoldColumns.extend({ tenant_id: z.string(), root_execution_id: z.string() });
+const HeldRow = HeldColumns.extend({ tenant_id: z.string(), root_execution_id: z.string() });
 
 /** One page of the held trees, keyset-ordered by `(tenant_id, root_execution_id)` byte-wise on the partial index. */
 export async function heldTreesOf(pool: Pool, query: HeldTreeQuery): Promise<HeldTreePage> {
@@ -161,12 +166,12 @@ export async function heldTreesOf(pool: Pool, query: HeldTreeQuery): Promise<Hel
       values,
     )
   ).map((row) => HeldRow.parse(row));
-  const items = rows.slice(0, query.limit).map((row): HeldTree => {
-    const hold = holdOfRow(row);
-    // the statement selects held rows only: a row with no hold is damage
-    if (hold === undefined) throw new Error("a listed tree has no hold");
-    return { tenantId: row.tenant_id, rootExecutionId: row.root_execution_id, hold };
-  });
+  // the statement selects held rows only: each is read as held
+  const items = rows.slice(0, query.limit).map((row): HeldTree => ({
+    tenantId: row.tenant_id,
+    rootExecutionId: row.root_execution_id,
+    hold: heldOf(row),
+  }));
   const last = items.at(-1);
   return {
     items,

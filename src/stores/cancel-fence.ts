@@ -151,6 +151,7 @@ async function refuseErasedTree(
   refusal: CancelFencedKey,
 ): Promise<void> {
   await seedFence(client, tree);
+  // the fence row was seeded above: it is there to be read
   const row = await firstRowOf(client, ERASED, [tree.tenantId, tree.rootExecutionId]);
-  if (row !== undefined && ErasedRow.parse(row).is_erased) throw erasedFencedOf(refusal);
+  if (ErasedRow.parse(row).is_erased) throw erasedFencedOf(refusal);
 }

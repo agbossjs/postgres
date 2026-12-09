@@ -248,6 +248,18 @@ describe("the cluster mirror (agbossjs/agboss#1321e)", () => {
     });
   });
 
+  it("a reclaim under an immediate pause inherits its fence, a take that is none does not", async () => {
+    const { leases } = leasesOn();
+    await leases.requestPause(TREE("mirror-take"), { mode: InterruptMode.Immediate });
+    await leases.requestPause(TREE("mirror-reclaim"), { mode: InterruptMode.Immediate });
+
+    await leases.syncClusterLease(leaseOf("mirror-take", 4), { isReclaim: false });
+    await leases.syncClusterLease(leaseOf("mirror-reclaim", 4), { isReclaim: true });
+
+    expect((await leases.pauseOf(TREE("mirror-take"))).fencedThroughToken).not.toBe(4);
+    expect((await leases.pauseOf(TREE("mirror-reclaim"))).fencedThroughToken).toBe(4);
+  });
+
   it("a released row at the token is behind; the holder's own end, released or retired, keeps the others' rows", async () => {
     const { leases } = leasesOn();
     await leases.syncClusterLease(leaseOf("mirror-2", 1));

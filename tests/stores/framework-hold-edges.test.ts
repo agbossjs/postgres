@@ -1,6 +1,7 @@
 import {
   ErasureKind,
   HoldReason,
+  InterruptMode,
   StatusTrigger,
   StoreClock,
   StoreTimeSource,
@@ -10,7 +11,9 @@ import { VirtualClock } from "@agboss/core/testing";
 import { seconds } from "@agboss/core/units";
 import { describe, expect, it } from "vitest";
 import { PostgresExecutionLeaseRepository } from "../../src/index.js";
-import { checkTreeNotErased } from "../../src/stores/cancel-fence.js";
+import { effectKeyForTesting } from "@agboss/core/testing/contracts";
+import type { PoolClient } from "pg";
+import { checkNotErased, checkTreeNotErased } from "../../src/stores/cancel-fence.js";
 import { holdOfRow } from "../../src/stores/framework-hold.js";
 import { inPoolTransaction } from "../../src/connection/transaction.js";
 import { TestApplicationContext } from "../support/application-context.js";
@@ -206,11 +209,63 @@ describe("the marks of a tree that is not held", () => {
   it("name no hold at all, not even an absent one", async () => {
     const leases = leasesOn();
     await leases.acquire("fh-5", "plain", seconds(60));
+    await leases.requestPause(tree("fh-5", "plain"), { mode: InterruptMode.AfterStep });
 
-    expect(Object.keys(await leases.pauseOf(tree("fh-5", "plain")))).not.toContain("hold");
+    expect(Object.keys(await leases.pauseOf(tree("fh-5", "plain")))).toEqual(["pause"]);
     await leases.raiseFrameworkHold(tree("fh-5", "plain"), {
       reason: HoldReason.NoCompatibleBuild,
     });
     expect(Object.keys(await leases.pauseOf(tree("fh-5", "plain")))).toContain("hold");
   });
 });
+
+describe("held trees by the page, and a write on an erased tree by its effect key", () => {
+  it("the cursor of a page is its last tree whatever the page's size, and a page of none names none", async () => {
+    const leases = leasesOn();
+    for (const root of ["q1", "q2", "q3", "q4"])
+      await leases.raiseFrameworkHold(tree("fh-6", root), { reason: HoldReason.NoCompatibleBuild });
+
+    const first = await leases.listFrameworkHolds({ tenantId: "fh-6", limit: 3 });
+    const second = await leases.listFrameworkHolds({
+      tenantId: "fh-6",
+      limit: 3,
+      after: first.next,
+    });
+
+    expect(first.items.map((one) => one.rootExecutionId)).toEqual(["q1", "q2", "q3"]);
+    expect(second.items.map((one) => one.rootExecutionId)).toEqual(["q4"]);
+    expect(await leases.listFrameworkHolds({ tenantId: "fh-6", limit: 0 })).toEqual({ items: [] });
+  });
+
+  it("checkNotErased refuses an erased tree with the key's own names, and lets a live one by", async () => {
+    const live = effectKeyForTesting(BASE, {
+      scopeKey: "fh-7:r1",
+      tenantId: "fh-7",
+      leaseExecutionId: "r1",
+    });
+    await leasesOn().acquire("fh-7", "r1", seconds(60));
+    const check = (client: PoolClient) => checkNotErased(client, live);
+    await expect(inPoolTransaction(connection().pool, check)).resolves.toBeUndefined();
+    await sql("UPDATE agboss_tree_fences SET erased_at = now() WHERE tenant_id = 'fh-7'");
+
+    const refused = inPoolTransaction(connection().pool, check);
+
+    await expect(refused).rejects.toMatchObject({
+      details: {
+        tenantId: "fh-7",
+        leaseExecutionId: "r1",
+        rootExecutionId: "r1",
+        effect: BASE.name,
+      },
+    });
+  });
+});
+
+const BASE = {
+  scopeKey: "default:run-1",
+  tenantId: "default",
+  leaseExecutionId: "run-1",
+  token: 1,
+  idempotencyKey: "run-1:charge:1",
+  name: "charge",
+};

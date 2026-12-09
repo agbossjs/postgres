@@ -155,17 +155,17 @@ async function lastOf(
 }
 
 /**
- * Appends `next` to the thread's history in the caller's transaction, unless it changes nothing;
- * the row written, or `undefined`. The thread's writers are ordered by an advisory lock first.
+ * Appends `next` to the thread's history in the caller's transaction, unless it changes nothing.
+ * The thread's writers are ordered by an advisory lock first.
  */
 export async function appendStatus(
   client: PoolClient,
   next: NewStatusTransition,
   at: Date,
-): Promise<ThreadStatusTransition | undefined> {
+): Promise<void> {
   await firstRowOf(client, LOCK_THREAD, [JSON.stringify([next.tenantId, next.threadId])]);
   const written = transitionOf(next, await lastOf(client, next), at);
-  if (written === undefined) return undefined;
+  if (written === undefined) return;
   // the actor of the change as the write guard keeps it: an anonymised actor never comes back under its id (#1471)
   const actor =
     written.actor === undefined
@@ -186,7 +186,6 @@ export async function appendStatus(
       [...(actor?.ids ?? [])],
     ],
   );
-  return actor === undefined ? written : { ...written, actor: actor.value };
 }
 
 /**
