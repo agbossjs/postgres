@@ -55,6 +55,7 @@ const SHARDS_OF_THE_ERASURE_CONTRACT: readonly string[] = [
   "erasure-state",
   "actors",
   "execution-records",
+  "effects-and-calls",
 ];
 
 /** Whether the erasure contract runs: outside a mutation run, and in the shards of the erasure's own modules. */
