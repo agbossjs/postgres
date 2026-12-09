@@ -143,6 +143,7 @@ async function underLock<TResult>(
   ]);
   // a failed run keeps the lock until its session ends, right after (the run's pool is ended)
   const result = await work();
+  // Stryker disable next-line StringLiteral: equivalent: the run's own pool is ended right after (the session's end releases the lock); the unlock only keeps the lock's life as short as its work
   await client.query("SELECT pg_advisory_unlock($1, hashtext(current_schema()))", [
     MIGRATION_LOCK_KEY,
   ]);

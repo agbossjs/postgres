@@ -260,7 +260,7 @@ describe("checkSchema: the baseline and the lock", () => {
     }).toThrow(PostgresSchemaIncompatibleError);
   });
 
-  it("a migrating start gives the migration lock back to the pool's client: another session takes it at once", async () => {
+  it("a migrating start leaves the migration lock free: another session takes it at once", async () => {
     const { schema, url } = await fresh();
     const pool = poolOf(url);
 
