@@ -164,17 +164,18 @@ export class PostgresExecutionHistoryRepository extends ExecutionHistoryReposito
       historyRecordOf,
     );
     const items = rows.slice(0, statement.limit);
-    const last = items.at(-1);
-    return rows.length > statement.limit && last !== undefined
-      ? {
+    // the page's last item is where the next one starts, when there is a next one
+    const last = rows.length > statement.limit ? items.at(-1) : undefined;
+    return last === undefined
+      ? { items }
+      : {
           items,
           nextCursor: historyCursorOf({
             startedMilliseconds: startedMillisecondsOf(last.startedAt),
             tenantId: last.tenantId,
             executionId: last.executionId,
           }),
-        }
-      : { items };
+        };
   }
 
   /** Removes the ended records that ended before `cutoff`; how many went (a running row has no end). */
