@@ -147,3 +147,39 @@ describe("wheresOf", () => {
     ]);
   });
 });
+
+describe("wheresOf, a child and its parent", () => {
+  const collection = (keys: Partial<Record<DataKey, string>>) => ({
+    erasure: ErasureAction.Delete,
+    keys,
+    columns: { tenant_id: DataKind.None },
+  });
+  const owner = {
+    scope: { kind: ErasureKind.Owner, tenantId: "acme", ownerId: "ann" },
+    roots: [],
+    executions: [],
+    threads: [],
+  } as const satisfies Reach;
+
+  it("a child whose parent the map does not have, or whose parent the scope cannot reach, is reached by its own keys alone", () => {
+    const own = collection({ [DataKey.Tenant]: "tenant_id", [DataKey.Owner]: "owner_id" });
+    const noParent: DataMap = { collections: { agboss_pause_notices: own } };
+    const unreachable: DataMap = {
+      collections: {
+        agboss_pause_notices: own,
+        agboss_pauses: collection({ [DataKey.Tenant]: "tenant_id" }),
+      },
+    };
+    const lone: DataMap = {
+      collections: {
+        agboss_pause_notices: collection({ [DataKey.Tenant]: "tenant_id" }),
+        agboss_pauses: collection({ [DataKey.Tenant]: "tenant_id" }),
+      },
+    };
+
+    const expected = [{ sql: "tenant_id = $1 AND (owner_id = $2)", values: ["acme", "ann"] }];
+    expect(wheresOf("agboss_pause_notices", noParent, owner.scope, owner)).toEqual(expected);
+    expect(wheresOf("agboss_pause_notices", unreachable, owner.scope, owner)).toEqual(expected);
+    expect(wheresOf("agboss_pause_notices", lone, owner.scope, owner)).toBeUndefined();
+  });
+});

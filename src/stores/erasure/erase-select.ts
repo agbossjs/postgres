@@ -132,6 +132,17 @@ export const CHILDREN: Readonly<Record<string, ChildLink>> = {
   },
 };
 
+/** The link of a collection that hangs on a parent row, and the parent's collection when the map has it. */
+function childOf(
+  name: string,
+  map: DataMap,
+): { readonly link: ChildLink; readonly parent: DataMapCollection } | undefined {
+  const link = CHILDREN[name];
+  if (link === undefined) return undefined;
+  const parent = map.collections[link.parent];
+  return parent === undefined ? undefined : { link, parent };
+}
+
 /** The selections of a collection, each a `WHERE`: by its own keys, and through its parent. `undefined` when it cannot be reached. */
 export function wheresOf(
   name: string,
@@ -148,13 +159,12 @@ export function wheresOf(
   const found: Where[] = [];
   const direct = belowTenant(collection, reach, 1);
   if (direct !== undefined) found.push(direct);
-  const link = CHILDREN[name];
-  const parent = link === undefined ? undefined : map.collections[link.parent];
-  if (link !== undefined && parent !== undefined) {
-    const via = belowTenant(parent, reach, 1);
+  const child = childOf(name, map);
+  if (child !== undefined) {
+    const via = belowTenant(child.parent, reach, 1);
     if (via !== undefined)
       found.push({
-        sql: `(${link.columns.join(", ")}) IN (SELECT ${link.parentColumns.join(", ")} FROM ${link.parent} WHERE ${via.sql})`,
+        sql: `(${child.link.columns.join(", ")}) IN (SELECT ${child.link.parentColumns.join(", ")} FROM ${child.link.parent} WHERE ${via.sql})`,
         values: via.values,
       });
   }

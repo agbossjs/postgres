@@ -109,6 +109,15 @@ describe("scopedTrees", () => {
     expect(thread.items.map((tree) => tree.rootExecutionId)).toEqual(["r1", "r4"]);
   });
 
+  it("a page of no tree has none and names no next", async () => {
+    await seed("tr-4");
+
+    const page = await pageOf("tr-4", { kind: ErasureKind.Tenant }, 0);
+
+    expect(page.items).toEqual([]);
+    expect(page).not.toHaveProperty("next");
+  });
+
   it("pages by the root after the cursor: a full page names the next, the last page and an exact one name none", async () => {
     await seed("tr-3");
     const tenant = { kind: ErasureKind.Tenant };

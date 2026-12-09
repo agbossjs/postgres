@@ -7,14 +7,19 @@ import {
 } from "@agboss/core";
 import { ActorKeyMismatchError } from "@agboss/core/stores";
 import { VirtualClock } from "@agboss/core/testing";
+import { seconds } from "@agboss/core/units";
+import type { PoolClient } from "pg";
 import { describe, expect, it } from "vitest";
 import { PostgresExecutionLeaseRepository } from "../../src/index.js";
+import { inPoolTransaction } from "../../src/connection/transaction.js";
 import { actorRewriteById } from "../../src/stores/erasure/erasure-actors.js";
+import { lockedForClaim, openedErasure } from "../../src/stores/erasure/erasure-jobs.js";
 import { jobOf } from "../../src/stores/erasure/erasure-job-rows.js";
 import { keysOf } from "../../src/stores/erasure/erasure-keys.js";
 import { TestApplicationContext } from "../support/application-context.js";
 import { onSchema, testDatabase } from "../support/database.js";
 import { connectionTo } from "../support/stores.js";
+import { scriptedPool } from "./recorded-pool.js";
 
 /**
  * How an erasure request is opened (agbossjs/agboss#1471, ADR-0037): the job, its block and its keys per selector, an actor
@@ -189,6 +194,9 @@ describe("actorRewriteById", () => {
       anonymiseOrgId: true,
       keyChecks: ["k1", "k2"],
     });
+    expect(await actorRewriteById(pool, "ar-1", ["h-old", "h-new"])).toMatchObject({
+      lookupHash: "h-old",
+    });
     expect(await actorRewriteById(pool, "ar-1", ["h-none", "h-old"])).toEqual({
       lookupHash: "h-old",
       pseudonym: "p-old",
@@ -267,5 +275,109 @@ describe("the keys and rows of a job", () => {
     });
     for (const kind of ["owner", "thread", "actor"])
       expect(() => jobOf(row({ kind }))).toThrow("an erasure job row lacks the key its kind names");
+  });
+});
+
+describe("what an opening refuses and what it leaves alone", () => {
+  const owner = (tenantId: string, ownerId: string) => ({
+    kind: ErasureKind.Owner as const,
+    tenantId,
+    ownerId,
+  });
+
+  it("an owner's erasure ends no actor request of its tenant, a tenant's does", async () => {
+    const leases = leasesOn();
+    await leases.openErasure({ jobId: "a-1-8", options: "{}", ...actorOpen("op-8", "ann") });
+
+    await leases.openErasure({ jobId: "o-1-8", selector: owner("op-8", "bob"), options: "{}" });
+
+    expect(
+      await sql("SELECT status, epoch FROM agboss_erasure_jobs WHERE job_id = 'a-1-8'"),
+    ).toEqual([{ status: "erasing", epoch: 0 }]);
+  });
+
+  it("a cancel the job is past refuses and keeps its block: claims stay refused", async () => {
+    const leases = leasesOn();
+    const job = await leases.openErasure({
+      jobId: "o-2-9",
+      selector: owner("op-9", "ann"),
+      options: "{}",
+    });
+    await leases.claimErasure(job.jobId, seconds(10));
+    await sql("UPDATE agboss_erasure_jobs SET status = 'erasing' WHERE job_id = 'o-2-9'");
+
+    expect(await leases.cancelErasure(job.jobId)).toMatchObject({ kind: "refused" });
+
+    expect(await sql("SELECT job_id FROM agboss_erasure_blocks WHERE job_id = 'o-2-9'")).toEqual([
+      { job_id: "o-2-9" },
+    ]);
+  });
+
+  it("a job that is not on its row after it was written is damage, said so", async () => {
+    const { pool } = scriptedPool(() => undefined);
+
+    await expect(
+      inPoolTransaction(pool, (client) =>
+        openedErasure(client, { jobId: "gone", selector: owner("op-10", "ann"), options: "{}" }, 0),
+      ),
+    ).rejects.toThrow("the erasure job just opened is not on its row");
+  });
+
+  it("an actor request whose tenant's lock stays taken is refused, to be retried", async () => {
+    const { pool } = scriptedPool((sql) => {
+      if (sql.includes("unreadable")) return [{ unreadable: false }];
+      if (sql.includes("pg_try_advisory_xact_lock")) return [{ got: false }];
+      return undefined;
+    });
+    const request = { jobId: "locked", options: "{}", ...actorOpen("op-11", "ann") };
+
+    await expect(
+      inPoolTransaction(pool, (client) => openedErasure(client, request, 0)),
+    ).rejects.toThrow(
+      "the actor lock of the tenant stayed taken by writes in flight: the request is retried",
+    );
+  });
+
+  it("the claim's lock of the tenant is a shared one, the opening's an exclusive one", async () => {
+    const pool = connectionTo(database.url()).pool;
+    const modeOf = async (take: (client: PoolClient) => Promise<unknown>): Promise<unknown> => {
+      const client = await pool.connect();
+      try {
+        await client.query("BEGIN");
+        await take(client);
+        const { rows } = await client.query<{ mode: string }>(
+          "SELECT mode FROM pg_locks WHERE locktype = 'advisory' AND pid = pg_backend_pid()",
+        );
+        return rows.map((row) => row.mode);
+      } finally {
+        await client.query("ROLLBACK");
+        client.release();
+      }
+    };
+
+    expect(await modeOf((client) => lockedForClaim(client, "op-12"))).toEqual(["ShareLock"]);
+    expect(
+      await modeOf((client) =>
+        openedErasure(
+          client,
+          { jobId: "lock-mode", selector: owner("op-12", "ann"), options: "{}" },
+          0,
+        ),
+      ),
+    ).toContain("ExclusiveLock");
+  });
+
+  it("the store hands out an actor's rewrite by the hashes it is given", async () => {
+    await sql(
+      `INSERT INTO agboss_actor_rewrites (tenant_id, lookup_hash, pseudonym, anonymise_org_id, key_checks)
+       VALUES ('op-13', 'h-1', 'p-1', false, '{k}')`,
+    );
+
+    expect(await leasesOn().actorRewriteOf("op-13", ["h-0", "h-1"])).toEqual({
+      lookupHash: "h-1",
+      pseudonym: "p-1",
+      anonymiseOrgId: false,
+      keyChecks: ["k"],
+    });
   });
 });

@@ -191,3 +191,18 @@ describe("what an erasure does to each kind of collection and says of it", () =>
     expect(result).toMatchObject({ erased: {}, tombstoned: {}, cleared: {} });
   });
 });
+
+describe("an owner's erasure and the tenant's own collections", () => {
+  it("leaves a tenant's anonymised actors alone without saying it cannot select them", async () => {
+    const { pool } = recordedPool();
+
+    const result = await erasedByMap(pool, PAUSED_EXECUTION_DATA_MAP, {
+      kind: ErasureKind.Owner,
+      tenantId: "acme",
+      ownerId: "ann",
+    });
+
+    expect(result.notSelected).not.toContain("agboss_actor_rewrites");
+    expect(Object.keys(result.erased)).not.toContain("agboss_actor_rewrites");
+  });
+});

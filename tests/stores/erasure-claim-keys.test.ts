@@ -14,6 +14,7 @@ import { blockedBy } from "../support/erasure-block.js";
 import { TestApplicationContext } from "../support/application-context.js";
 import { onSchema, testDatabase } from "../support/database.js";
 import { connectionTo } from "../support/stores.js";
+import { recordedConnection } from "./recorded-pool.js";
 
 /**
  * The claim of an execution id past the erasure state's own cases (agbossjs/agboss#1471, D25): the thread table's owner
@@ -203,5 +204,61 @@ describe("assertNotBlocked", () => {
       check({ tenantId: "ab-3", ownerId: "ann", threadId: "th-1" }),
     ).resolves.toBeUndefined();
     expect(ErasureKind.Owner).toBeDefined();
+  });
+});
+
+describe("what a refused claim says and what a claim reads", () => {
+  it("another owner's thread is refused naming the thread in the details, an erased tree naming the claim", async () => {
+    await threadOf("ck-1", "th-ann", "ann");
+    await leases.claimExecutionId({ executionId: "ck-root", tenantId: "ck-1", ownerId: "ann" });
+    await sql(
+      "UPDATE agboss_tree_fences SET erased_at = now() WHERE tenant_id = 'ck-1' AND root_execution_id = 'ck-root'",
+    );
+
+    await expect(
+      leases.claimExecutionId({
+        executionId: "ck-x",
+        tenantId: "ck-1",
+        ownerId: "bob",
+        threadId: "th-ann",
+      }),
+    ).rejects.toMatchObject({ details: { thread: "th-ann" } });
+    await expect(
+      leases.claimExecutionId({
+        executionId: "ck-child",
+        rootExecutionId: "ck-root",
+        tenantId: "ck-1",
+      }),
+    ).rejects.toMatchObject({
+      details: {
+        scopeKey: "claim",
+        tenantId: "ck-1",
+        leaseExecutionId: "ck-child",
+        rootExecutionId: "ck-root",
+        token: 0,
+        effect: "claimExecutionId",
+      },
+    });
+  });
+
+  it("the thread table is read only when the claim names an owner and a thread", async () => {
+    const { connection, sent } = recordedConnection();
+    const recorded = new PostgresExecutionLeaseRepository(
+      connection,
+      new StoreClock(StoreTimeSource.Test, new VirtualClock()),
+      new TestApplicationContext("recorded"),
+    );
+    const threadReads = () => sent.filter(({ sql }) => sql.includes("FROM agboss_threads")).length;
+
+    await recorded.claimExecutionId({ executionId: "a", tenantId: "t", ownerId: "ann" });
+    await recorded.claimExecutionId({ executionId: "b", tenantId: "t", threadId: "th" });
+    expect(threadReads()).toBe(0);
+    await recorded.claimExecutionId({
+      executionId: "c",
+      tenantId: "t",
+      ownerId: "ann",
+      threadId: "th",
+    });
+    expect(threadReads()).toBe(1);
   });
 });
