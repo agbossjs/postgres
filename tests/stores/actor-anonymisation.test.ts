@@ -1,6 +1,7 @@
 import { ActorKeyring } from "@agboss/core";
 import { ActorKeyMismatchError, ActorKeyMissingError, ActorShape } from "@agboss/core/stores";
 import { describe, expect, it } from "vitest";
+import { guardedValue } from "../../src/stores/actors/postgres-actors.js";
 import { guardedPause } from "../../src/stores/actors/pause-actors.js";
 import {
   lockedExclusiveForActors,
@@ -406,5 +407,31 @@ describe("the walkers of the pause record column", () => {
       trail: [],
       answer: { actor: { id: "<ann>" } },
     });
+  });
+});
+
+describe("the hashes a write asks the rewrites about", () => {
+  it("are those of every id the write's values name, answer included, under each key of the ring", async () => {
+    const rotated = new ActorKeyring({ key: "new-root", previousKey: "test-root-key" });
+    const { client, sent } = await clientOn((sql) =>
+      isBook(sql) ? BOOK({ has_any: false }) : undefined,
+    );
+    Reflect.get(client, "actors").keyring = rotated;
+    const pause = pauseOf({
+      tenantId: TENANT,
+      assignees: ["ann", "bob"],
+      trail: [],
+      answer: { actor: { id: "cat" } },
+    });
+
+    const guarded = await guardedPause(client, pause);
+    await guardedValue(client, TENANT, ActorShape.Transition, "dan");
+
+    const asked = sent.filter(({ sql }) => isBook(sql)).map(({ values }) => values[2]);
+    expect(asked).toEqual([
+      ["ann", "bob", "cat"].flatMap((id) => [...rotated.lookupHashesOf(TENANT, id)]),
+      [...rotated.lookupHashesOf(TENANT, "dan")],
+    ]);
+    expect(guarded.ids).toEqual(["ann", "bob", "cat"]);
   });
 });

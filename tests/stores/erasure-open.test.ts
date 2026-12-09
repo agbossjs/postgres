@@ -367,6 +367,17 @@ describe("what an opening refuses and what it leaves alone", () => {
     ).toContain("ExclusiveLock");
   });
 
+  it("the claim's lock and the opening's are one named lock of the tenant", async () => {
+    const { pool, sent } = scriptedPool(() => undefined);
+
+    await inPoolTransaction(pool, (client) => lockedForClaim(client, "op-14"));
+
+    expect(sent.find(({ sql }) => sql.includes("advisory"))).toMatchObject({
+      sql: expect.stringContaining("'agboss_erasure:' || $1::text") as string,
+      values: ["op-14"],
+    });
+  });
+
   it("the store hands out an actor's rewrite by the hashes it is given", async () => {
     await sql(
       `INSERT INTO agboss_actor_rewrites (tenant_id, lookup_hash, pseudonym, anonymise_org_id, key_checks)

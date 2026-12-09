@@ -42,7 +42,7 @@ const PAUSE_RECORD: Pick<ActorColumn, "walk" | "ids"> = {
     return [
       ...new Set([
         ...actorIdsOf(ActorShape.Pause, value),
-        ...(answer === undefined ? [] : actorIdsOf(ActorShape.PauseAnswer, answer)),
+        ...actorIdsOf(ActorShape.PauseAnswer, answer),
       ]),
     ];
   },
