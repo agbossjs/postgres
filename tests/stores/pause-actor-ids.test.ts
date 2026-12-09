@@ -3,11 +3,13 @@ import { describe, expect, it } from "vitest";
 import { onSchema, testDatabase } from "../support/database.js";
 import {
   APPROVED,
+  LATER,
   NINE,
   RECIPIENTS,
   expiringPauseOf,
   instanceOn,
   pauseOf,
+  seenNowOf,
 } from "./pause-fixtures.js";
 import { pausedRun } from "./stored-rows.fixtures.js";
 
@@ -185,5 +187,64 @@ describe("the poll columns of a pause row", () => {
         last_polled_at: null,
       },
     ]);
+  });
+});
+
+describe("a replacement, the poll scan and an erased tree", () => {
+  it("the pause that replaces a reassigned one has its new assignees' ids", async () => {
+    const pauses = store();
+    await pauses.findOrCreateByStepKey(assigned("re-old", ["ann"]));
+
+    await pauses.reassignByTenantIdAndPauseId(
+      "default",
+      "re-old",
+      {
+        pauseId: "re-new",
+        assignees: ["bob", "cat"],
+        seen: await seenNowOf(pauses, "default", "re-old"),
+      },
+      NINE,
+      RECIPIENTS,
+    );
+
+    expect(await idsOfPause("re-new")).toEqual(["bob", "cat"]);
+  });
+
+  it("the due polls go on past the last pause of a page through pauses due at one instant, and refuse a time that is none", async () => {
+    const pauses = store();
+    const due = new Date("2026-01-05T09:30:00.000Z");
+    const start = { at: new Date("2026-01-05T09:20:00.000Z"), tenantId: "", pauseId: "" };
+    for (const id of ["sc-1", "sc-2", "sc-3"]) {
+      await pauses.findOrCreateByStepKey({ ...pauseOf(id), tenantId: "scan" });
+      await pauses.markSentByTenantIdAndPauseId("scan", id, RECIPIENTS, "ref", due);
+    }
+
+    const first = await pauses.findDuePolls(LATER, 2, start);
+    const next = await pauses.findDuePolls(LATER, 2, {
+      at: due,
+      tenantId: "scan",
+      pauseId: first[1]?.pauseId ?? "",
+    });
+
+    expect(first.map((one) => one.pauseId)).toEqual(["sc-1", "sc-2"]);
+    expect(next.map((one) => one.pauseId)).toEqual(["sc-3"]);
+    await expect(pauses.findDuePolls(new Date(Number.NaN), 2)).rejects.toThrow(
+      /an Invalid Date was given for at of a pause scan/u,
+    );
+    await expect(
+      pauses.findDuePolls(LATER, 2, { at: new Date(Number.NaN), tenantId: "scan", pauseId: "x" }),
+    ).rejects.toThrow(/an Invalid Date was given for after of a pause scan/u);
+  });
+
+  it("an erased tree refuses a pause, naming the write", async () => {
+    const pauses = store();
+    await pauses.findOrCreateByStepKey({ ...pauseOf("er-1"), tenantId: "er-pause" });
+    await sql(
+      "UPDATE agboss_tree_fences SET erased_at = now() WHERE tenant_id = 'er-pause' AND root_execution_id = 'run-1'",
+    );
+
+    await expect(
+      pauses.findOrCreateByStepKey({ ...pauseOf("er-2"), tenantId: "er-pause" }),
+    ).rejects.toThrow(/openPause/u);
   });
 });

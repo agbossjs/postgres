@@ -8,7 +8,7 @@ import {
 } from "@agboss/core/stores";
 import { z } from "zod";
 import { changesOf, type Queryable } from "../../connection/query.js";
-import { guardedWrite } from "../actors/postgres-actors.js";
+import { guardingOf } from "../actors/postgres-actors.js";
 import { escapedJsonOf, unescapedJson } from "../nul-escape.js";
 import { ActorShape } from "@agboss/core/stores";
 
@@ -139,21 +139,25 @@ async function payloadOf(
     group.ones.push(one);
     byRecipient.set(one.recipient, group);
   }
-  const groups = [...byRecipient];
+  const groups = [...byRecipient].map(([recipient, { at, ones }]) => ({
+    recipient,
+    at,
+    notices: ones.map((one, index) => ({ ...one.notice, seq: index + 1 })),
+  }));
   // each group's notices by their shape and its recipient — an actor id too — as an id
-  const guarded = await guardedWrite(
+  const guarding = await guardingOf(
     database,
     tenantId,
-    groups.flatMap(([recipient, { ones }]) => [
-      [ActorShape.Notices, ones.map((one, index) => ({ ...one.notice, seq: index + 1 }))],
+    groups.flatMap(({ recipient, notices }) => [
+      [ActorShape.Notices, notices],
       [ActorShape.Transition, recipient],
     ]),
   );
-  const rows = groups.map(([, { at }], index) => {
-    const notices = guarded[index * 2];
-    const recipient = guarded[index * 2 + 1];
-    const ids = [...new Set([...(notices?.ids ?? []), ...(recipient?.ids ?? [])])];
-    return `{"recipient":${JSON.stringify(recipient?.value)},"at":${JSON.stringify(at.toISOString())},"notices":${escapedJsonOf(notices?.value)},"actor_ids":${JSON.stringify(ids)}}`;
+  const rows = groups.map((group) => {
+    const notices = guarding(ActorShape.Notices, group.notices);
+    const recipient = guarding(ActorShape.Transition, group.recipient);
+    const ids = [...new Set([...notices.ids, ...recipient.ids])];
+    return `{"recipient":${JSON.stringify(recipient.value)},"at":${JSON.stringify(group.at.toISOString())},"notices":${escapedJsonOf(notices.value)},"actor_ids":${JSON.stringify(ids)}}`;
   });
   return `[${rows.join(",")}]`;
 }
