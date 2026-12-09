@@ -12,9 +12,11 @@ export async function guardedPause(
   client: Queryable,
   pause: PauseRecord,
 ): Promise<{ readonly pause: PauseRecord; readonly ids: readonly string[] }> {
-  const parts: [ActorShape, unknown][] = [[ActorShape.Pause, pause]];
-  if (pause.answer !== undefined) parts.push([ActorShape.PauseAnswer, pause.answer]);
-  const guarding = await guardingOf(client, pause.tenantId, parts);
+  // a pause with no answer names no actor by it: its part asks for no hash
+  const guarding = await guardingOf(client, pause.tenantId, [
+    [ActorShape.Pause, pause],
+    [ActorShape.PauseAnswer, pause.answer],
+  ]);
   const record = guarding(ActorShape.Pause, pause);
   const ids = new Set(record.ids);
   if (pause.answer === undefined) return { pause: record.value as PauseRecord, ids: [...ids] };
