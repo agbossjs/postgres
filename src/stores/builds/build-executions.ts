@@ -31,16 +31,15 @@ const STAMP_MOVE = `WITH moved AS (UPDATE agboss_execution_builds SET latest_bui
 
 const MovedRow = z.object({ moved: z.number() });
 
+const EXECUTION_OF =
+  "SELECT * FROM agboss_execution_builds WHERE tenant_id = $1 AND root_execution_id = $2";
+
 const executionBuildOn = async (
   database: Queryable,
   tenantId: string,
   rootExecutionId: string,
 ): Promise<ExecutionBuild | undefined> => {
-  const row = await firstRowOf(
-    database,
-    "SELECT * FROM agboss_execution_builds WHERE tenant_id = $1 AND root_execution_id = $2",
-    [tenantId, rootExecutionId],
-  );
+  const row = await firstRowOf(database, EXECUTION_OF, [tenantId, rootExecutionId]);
   return row === undefined ? undefined : executionOfRow(row);
 };
 
@@ -56,8 +55,9 @@ async function stamped(client: pg.PoolClient, stamp: BuildStamp): Promise<StampO
       ...[build.buildId, build.snapshotHash, build.buildSequence],
     ]),
   ).moved;
-  const latest = (await executionBuildOn(client, stamp.tenantId, stamp.rootExecutionId))?.latest;
-  return { isStamped: moved > 0, latest: latest ?? build };
+  // the row was inserted or kept above: read back, its latest build is the rank that won
+  const row = await firstRowOf(client, EXECUTION_OF, [stamp.tenantId, stamp.rootExecutionId]);
+  return { isStamped: moved > 0, latest: executionOfRow(row).latest };
 }
 
 /** The keyset of a stranded page: `["tenant", "root"]` of the last item of the page before. */

@@ -1,4 +1,10 @@
-import type { BuildDrift, BuildRef, BuildRegistration, RegisteredBuild } from "@agboss/core";
+import type {
+  BuildDrift,
+  BuildRef,
+  BuildRegistration,
+  BuildWorkflowConfig,
+  RegisteredBuild,
+} from "@agboss/core";
 import { z } from "zod";
 import { changesOf, firstRowOf, type Queryable } from "../../connection/query.js";
 import { escapedJsonOf, escapedText } from "../nul-escape.js";
@@ -37,8 +43,8 @@ async function isDrift(
   database: Queryable,
   registration: BuildRegistration,
   workflow: string,
+  config: BuildWorkflowConfig,
 ): Promise<boolean> {
-  const config = registration.workflowConfigs[workflow];
   const other = await firstRowOf(
     database,
     `SELECT 1 FROM agboss_builds b, jsonb_each(b.workflow_configs) AS w
@@ -48,8 +54,8 @@ async function isDrift(
       registration.application,
       registration.buildId,
       escapedText(workflow),
-      escapedText(config?.version ?? ""),
-      escapedText(config?.configHash ?? ""),
+      escapedText(config.version),
+      escapedText(config.configHash),
     ],
   );
   return other !== undefined;
@@ -62,7 +68,8 @@ async function driftOf(
 ): Promise<readonly BuildDrift[]> {
   const drifted: BuildDrift[] = [];
   for (const [workflow, config] of Object.entries(registration.workflowConfigs))
-    if (await isDrift(database, registration, workflow)) drifted.push({ workflow, ...config });
+    if (await isDrift(database, registration, workflow, config))
+      drifted.push({ workflow, ...config });
   return drifted;
 }
 

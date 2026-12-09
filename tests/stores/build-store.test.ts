@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { testDatabase } from "../support/database.js";
+import { onSchema, testDatabase } from "../support/database.js";
 import { recordsOn } from "../support/stores.js";
 
 /**
@@ -84,4 +84,184 @@ describe("the build store", () => {
       "hash-live",
     ]);
   });
+});
+
+describe("the build store, what it reads and refuses", () => {
+  const sql = async (text: string, values: unknown[] = []): Promise<Record<string, unknown>[]> =>
+    (await onSchema(database.url(), text, values)).rows as Record<string, unknown>[];
+  const resting = async (tenant: string, root: string, status: string) => {
+    await sql(
+      `INSERT INTO agboss_threads (tenant_id, id, workflow, created_at, last_active_at) VALUES ($1, $2, 'w', now(), now())
+       ON CONFLICT DO NOTHING`,
+      [tenant, `th-${root}`],
+    );
+    await sql(
+      `INSERT INTO agboss_execution_records (id, run_id, tenant_id, thread_id, workflow, created_at, task, reply_with, status,
+         stop_reason, route, steps, cost_usd, prompt_version, model_version)
+       VALUES ($1, $2, $3, $4, 'w', now(), 't', 'r', $5, '', '[]', '[]', 0, 'p', 'm')`,
+      [`${tenant}/${root}`, root, tenant, `th-${root}`, status],
+    );
+  };
+
+  it("a beat of a build that never registered is refused; beats are counted by build since an instant, an instance retired is not", async () => {
+    const builds = recordsOn(database.url()).builds;
+    const one = await builds.registerBuild(registration("live-app", "a"));
+    const two = await builds.registerBuild(registration("live-app", "b"));
+    const beat = (instanceId: string, buildId: string, at: number) => ({
+      application: "live-app",
+      instanceId,
+      buildId,
+      snapshotHash: `hash-${buildId}`,
+      at,
+    });
+
+    await expect(builds.heartbeatBuild(beat("i0", "nobody", 1))).rejects.toThrow(
+      "a build beats only after it registered",
+    );
+    expect(await builds.heartbeatBuild(beat("i1", "a", 100))).toBe(one.buildSequence);
+    await builds.heartbeatBuild(beat("i2", "a", 100));
+    expect(await builds.heartbeatBuild(beat("i3", "b", 50))).toBe(two.buildSequence);
+
+    expect(await builds.liveBuilds("live-app", 60)).toEqual([{ ...ref(one), instances: 2 }]);
+    expect(await builds.liveBuilds("live-app", 0)).toEqual([
+      { ...ref(one), instances: 2 },
+      { ...ref(two), instances: 1 },
+    ]);
+    await builds.retireInstance("live-app", "i1");
+    expect((await builds.liveBuilds("live-app", 0)).map((live) => live.instances)).toEqual([1, 1]);
+    await builds.heartbeatBuild(beat("i2", "b", 200));
+    expect((await builds.liveBuilds("live-app", 0)).map((live) => live.buildId)).toEqual(["b"]);
+  });
+
+  it("the ranks and the snapshots are read by application, in rank and in hash order, and what is not there is none", async () => {
+    const builds = recordsOn(database.url()).builds;
+    const first = await builds.registerBuild(registration("read-app", "z-first", "hash-b"));
+    const second = await builds.registerBuild(registration("read-app", "a-second", "hash-a"));
+    await builds.registerBuild(registration("other-app", "x"));
+
+    expect(
+      (await builds.listBuilds("read-app")).map((one) => [one.buildId, one.buildSequence]),
+    ).toEqual([
+      ["z-first", first.buildSequence],
+      ["a-second", second.buildSequence],
+    ]);
+    expect(typeof (await builds.listBuilds("read-app"))[0]?.registeredAt).toBe("number");
+    expect(await builds.buildSequenceOf("read-app", "a-second")).toBe(second.buildSequence);
+    expect(await builds.buildSequenceOf("read-app", "nobody")).toBeUndefined();
+    expect(await builds.findSnapshot("read-app", "hash-a")).toEqual({
+      snapshotHash: "hash-a",
+      snapshotFormatVersion: 2,
+      payload: '{"build":"a-second"}',
+    });
+    expect(await builds.findSnapshot("read-app", "hash-none")).toBeUndefined();
+    expect(await builds.findSnapshot("other-app", "hash-a")).toBeUndefined();
+    expect((await builds.listSnapshots("read-app")).map((one) => one.snapshotHash)).toEqual([
+      "hash-a",
+      "hash-b",
+    ]);
+  });
+
+  it("a stamp keeps where the execution started and, when it says why it is unattested, that; the rank only moves up", async () => {
+    const builds = recordsOn(database.url()).builds;
+    const low = await builds.registerBuild(registration("stamp-app", "low"));
+    const high = await builds.registerBuild(registration("stamp-app", "high"));
+    const stamp = (root: string, build: typeof low, unattestedReason?: string) => ({
+      tenantId: "acme",
+      rootExecutionId: root,
+      application: "stamp-app",
+      build,
+      ...(unattestedReason === undefined ? {} : { unattestedReason }),
+    });
+
+    const first = await builds.stampExecution(stamp("r-1", low, "restored from a checkpoint"));
+    const up = await builds.stampExecution(stamp("r-1", high));
+    const down = await builds.stampExecution(stamp("r-1", low));
+    await builds.stampExecution(stamp("r-2", low));
+
+    expect(first).toEqual({ isStamped: true, latest: ref(low) });
+    expect(up).toEqual({ isStamped: true, latest: ref(high) });
+    expect(down).toEqual({ isStamped: false, latest: ref(high) });
+    expect(await builds.executionBuild("acme", "r-1")).toEqual({
+      application: "stamp-app",
+      started: ref(low),
+      latest: ref(high),
+      unattestedReason: "restored from a checkpoint",
+    });
+    expect(await builds.executionBuild("acme", "r-2")).not.toHaveProperty("unattestedReason");
+    expect(await builds.executionBuild("acme", "r-none")).toBeUndefined();
+    expect(await builds.executionBuild("other", "r-1")).toBeUndefined();
+  });
+
+  it("the roots resting under a build no instance runs are paged by tenant and root, counted by build and status, and their snapshots kept by the sweep", async () => {
+    const builds = recordsOn(database.url()).builds;
+    const old = await builds.registerBuild(registration("rest-app", "old"));
+    const live = await builds.registerBuild(registration("rest-app", "live"));
+    const stamp = (root: string, build: typeof old, tenantId = "acme") =>
+      builds.stampExecution({ tenantId, rootExecutionId: root, application: "rest-app", build });
+    for (const [root, build, status] of [
+      ["s-1", old, "paused"],
+      ["s-2", old, "paused"],
+      ["s-3", old, "paused"],
+      ["s-4", live, "paused"],
+      ["s-5", old, "answered"],
+      ["s-6", live, "running"],
+    ] as const) {
+      await stamp(root, build);
+      await resting("acme", root, status);
+    }
+    await stamp("s-1", old, "bcme");
+    await resting("bcme", "s-1", "paused");
+    const query = {
+      application: "rest-app",
+      liveSnapshotHashes: [live.snapshotHash],
+      highestLiveSequence: live.buildSequence,
+    };
+
+    const first = await builds.strandedRoots({ ...query, limit: 2 });
+    const second = await builds.strandedRoots({ ...query, limit: 2, after: first.next });
+    const exact = await builds.strandedRoots({ ...query, limit: 4 });
+
+    expect(first.items.map((item) => [item.tenantId, item.rootExecutionId])).toEqual([
+      ["acme", "s-1"],
+      ["acme", "s-2"],
+    ]);
+    expect(first.items[0]?.latest).toEqual(ref(old));
+    expect(first.next).toBe(JSON.stringify(["acme", "s-2"]));
+    expect(second.items.map((item) => [item.tenantId, item.rootExecutionId])).toEqual([
+      ["acme", "s-3"],
+      ["bcme", "s-1"],
+    ]);
+    expect(second).not.toHaveProperty("next");
+    expect(exact.items).toHaveLength(4);
+    expect(exact).not.toHaveProperty("next");
+    expect(await builds.strandedRoots({ ...query, limit: 0 })).toEqual({ items: [] });
+    expect(await builds.restingCounts("rest-app")).toEqual([
+      { snapshotHash: live.snapshotHash, status: "paused", count: 1 },
+      { snapshotHash: live.snapshotHash, status: "running", count: 1 },
+      { snapshotHash: old.snapshotHash, status: "paused", count: 4 },
+    ]);
+    expect(await builds.sweepSnapshots("rest-app", 0)).toBe(0);
+  });
+
+  it("a cursor that is no pair of texts is no cursor", async () => {
+    const builds = recordsOn(database.url()).builds;
+    const query = {
+      application: "cur-app",
+      liveSnapshotHashes: [],
+      highestLiveSequence: 0,
+      limit: 5,
+    };
+
+    for (const after of ["not json", '["one"]', '{"a":1}', "[1,2]"])
+      await expect(builds.strandedRoots({ ...query, after })).rejects.toThrow(
+        new RangeError("the cursor is not one a stranded-roots page gave"),
+      );
+    expect(await builds.strandedRoots({ ...query, after: '["t","r"]' })).toEqual({ items: [] });
+  });
+});
+
+const ref = (build: { buildId: string; snapshotHash: string; buildSequence: number }) => ({
+  buildId: build.buildId,
+  snapshotHash: build.snapshotHash,
+  buildSequence: build.buildSequence,
 });
