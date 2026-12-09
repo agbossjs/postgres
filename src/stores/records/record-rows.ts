@@ -44,9 +44,6 @@ const COLUMNS = [
 
 export const RECORD_COLUMNS = COLUMNS.join(", ");
 
-/** `RECORD_COLUMNS` of the table aliased `r`. */
-export const RECORD_COLUMNS_OF_R = COLUMNS.map((column) => `r.${column}`).join(", ");
-
 /** A string a column keeps escaped (agbossjs/agboss#521: no U+0000 in PostgreSQL). */
 const kept = z.string().transform(unescapedText);
 
