@@ -1,6 +1,0 @@
----
-section: Breaking
-issue: 1030
----
-
-**The execution history is a keyset over indexes, with feedback, anomaly marks and payload compaction** (agbossjs/agboss#1030, #865): `PostgresExecutionHistoryRepository.query(search)` replaces `findAllByStartedAtBetween` and `findAllByTenantIdAndStartedAtBetween` (no `LIMIT … OFFSET` any more): a keyset on `(started_ms, tenant_id, execution_id)` in byte order, filters by tenant, period, workflow, route signature, status, feedback and anomaly, each on its own index; a cursor no page gave and a bad limit reject with `RangeError`. `save` keeps the stored row's feedback, anomalies and first `startedAt` inside its one statement; `appendFeedback` is one `UPDATE` (`false`, and no row, for an unknown execution; any UTF-8, NUL included); `markAnomaly` adds one mark per code under the row lock; `compactPayloadsBefore(cutoff)` strips the payloads of ended records with neither feedback nor an anomaly, each in the transaction that locked and checked it; `deleteRunning` removes a `Running` header. The table `agboss_execution_history` gains the columns `started_ms`, `workflow`, `route`, `status`, `feedback_count`, `anomaly_count`, `payload_compacted` (clean 0.1.2 baseline, no migration of 0.1.1 rows).
