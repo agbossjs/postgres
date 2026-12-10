@@ -15,6 +15,8 @@ Each of these is proven by two real `node` processes on one database (see [Tests
 > limits, mesh requests (#483) and the calls that leave the system (#505, #508): an application
 > runs on PostgreSQL alone.
 
+> **Known issue in 0.1.1, fixed on `main` and shipping with 0.1.2:** when a pod is killed mid-run and another recovers a tree whose root joins many tasks at once (80 children in the reproduction), the checkpoint writes of those tasks can deadlock on each other. PostgreSQL then answers `deadlock detected` (SQLSTATE `40P01`) and the recovery of that root is logged as `recovery.failed` (about one run in three in the reproduction). The cause was one `UPDATE checkpoint_writes SET root_id …` per write that touched every task's rows; the fix ([#149](https://github.com/agbossjs/postgres/pull/149)) touches only the writing task's rows and locks them in key order. It needs no migration and no schema change: upgrade the package when 0.1.2 is out.
+
 ## Install
 
 ```sh
