@@ -14,12 +14,14 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll } from "vitest";
+import { sweepDeadWorkerFolders } from "./dead-worker-folders.js";
 
 const VARIABLES = ["TMPDIR", "TEMP", "TMP"] as const;
 const before = new Map(VARIABLES.map((name) => [name, process.env[name]]));
 const hadShared = process.env.AGBOSS_SHARED_TMPDIR !== undefined;
 process.env.AGBOSS_SHARED_TMPDIR ??= tmpdir();
-const root = mkdtempSync(join(tmpdir(), "vt-"));
+sweepDeadWorkerFolders(tmpdir());
+const root = mkdtempSync(join(tmpdir(), `vt-${String(process.pid)}-`));
 for (const name of VARIABLES) process.env[name] = root;
 
 const remove = (): void => {
