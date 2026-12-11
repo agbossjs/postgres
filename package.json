@@ -81,7 +81,7 @@
     "test:mutation": "stryker run"
   },
   "peerDependencies": {
-    "@agboss/core": "0.1.2",
+    "@agboss/core": "^0.1.2",
     "@langchain/core": "^1.1.44",
     "@langchain/langgraph-checkpoint": "^1.2.0"
   },
