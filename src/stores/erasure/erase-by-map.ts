@@ -53,9 +53,16 @@ const setOf = (name: string, collection: DataMapCollection): string =>
         .map((column) => `${column} = NULL`)
         .join(", ");
 
-/** The rows a tombstone has not touched yet: counted once, and never rewritten. */
+/**
+ * The rows an update has not done yet — a tombstone's unmarked ones, a clear's with a payload column left: counted once,
+ * and never rewritten (an erasure asked again writes no tuple, so no row moves).
+ */
 const untouched = (collection: DataMapCollection): string =>
-  collection.erasure === ErasureAction.PayloadTombstone ? " AND NOT erased" : "";
+  collection.erasure === ErasureAction.PayloadTombstone
+    ? " AND NOT erased"
+    : ` AND (${payloadsOf(collection)
+        .map((column) => `${column} IS NOT NULL`)
+        .join(" OR ")})`;
 
 /** Applies one collection's action to the rows `where` selects; the number of rows it touched. */
 function applied(

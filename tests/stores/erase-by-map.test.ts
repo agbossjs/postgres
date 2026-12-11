@@ -159,7 +159,7 @@ describe("what an erasure does to each kind of collection and says of it", () =>
     },
   };
 
-  it("a delete deletes, a tombstone marks the rows it has not marked, a clear nulls the payload columns only; each is counted under its own heading", async () => {
+  it("a delete deletes, a tombstone marks the rows it has not marked, a clear nulls the payload columns only of the rows that have one; each is counted under its own heading", async () => {
     const { pool, sent } = recordedPool([[{}, {}, {}], [{}, {}], [{}]]);
 
     const result = await erasedByMap(pool, map, { kind: ErasureKind.Tenant, tenantId: "acme" });
@@ -167,7 +167,10 @@ describe("what an erasure does to each kind of collection and says of it", () =>
     expect(sent.map(({ sql, values }) => [squeezed(sql), values])).toEqual([
       ["DELETE FROM agboss_a WHERE tenant_id = $1", ["acme"]],
       ["UPDATE agboss_b SET erased = true WHERE tenant_id = $1 AND NOT erased", ["acme"]],
-      ["UPDATE agboss_c SET first = NULL, second = NULL WHERE tenant_id = $1", ["acme"]],
+      [
+        "UPDATE agboss_c SET first = NULL, second = NULL WHERE tenant_id = $1 AND (first IS NOT NULL OR second IS NOT NULL)",
+        ["acme"],
+      ],
     ]);
     expect(result).toEqual({
       erased: { agboss_a: 3 },

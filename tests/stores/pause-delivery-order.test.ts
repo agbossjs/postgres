@@ -67,6 +67,56 @@ describe("the order of a claim and of the stale", () => {
   });
 });
 
+/**
+ * `url` with the join of a claim's or a set-aside's choice to the table pinned to a merge join: the planner may
+ * neither loop nor hash, so the statement returns its rows in key order (tenant, pause, recipient) — never in the
+ * order of the choice, whatever the statistics. Without it the plan follows the table's statistics, and a plan
+ * that loops over the choice returns its rows in due order by chance: the order of the answer went unobserved.
+ */
+function mergeJoinedOn(url: string): string {
+  const parsed = new URL(url);
+  const options = parsed.searchParams.get("options") ?? "";
+  parsed.searchParams.set("options", `${options} -c enable_nestloop=off -c enable_hashjoin=off`);
+  return parsed.toString();
+}
+
+/** Due (and stale) in the reverse of key order, so the statement's own order is the reverse of the answer's. */
+const KEY_ORDER_REVERSED = [
+  ["a", "b", "c", "d"],
+  ["09:40", "09:30", "09:20", "09:10"],
+  ["d", "c", "b", "a"],
+] as const;
+
+describe("the order of the answer when the statement returns rows in key order", () => {
+  it("claims come oldest due first, not in the order of their keys", async () => {
+    const [ids, times, expected] = KEY_ORDER_REVERSED;
+    await sentAt(ids, times);
+
+    const claims = await instanceOn(mergeJoinedOn(database.url())).claimNoticesDue(
+      NOON,
+      10,
+      CLAIM_FOR,
+      [AUDIT],
+    );
+
+    expect(claims.map((claim) => claim.mailbox.pauseId)).toEqual(expected);
+  });
+
+  it("the stale are set aside oldest head first, not in the order of their keys", async () => {
+    const [ids, times, expected] = KEY_ORDER_REVERSED;
+    await sentAt(ids, times);
+
+    const aside = await instanceOn(mergeJoinedOn(database.url())).setAsideStaleNoticesBefore(
+      NOON,
+      NOON,
+      "stale",
+      10,
+    );
+
+    expect(aside.map((mailbox) => mailbox.pauseId)).toEqual(expected);
+  });
+});
+
 describe("a claim's acknowledgements and renewals", () => {
   it("the last notice's acknowledgement releases the claim: the answer is none", async () => {
     await sentAt(["a"], ["09:00"]);
