@@ -32,7 +32,7 @@ const NEXT = { "0002_next_for_1104.sql": "CREATE TABLE agboss_next_for_1104 (id 
 /** The package's migrations (the baseline) and the ones of the build being started (one more). */
 const BASELINE = migrationsIn();
 const FILES = migrationsIn(migrationsFolder(NEXT));
-const BASELINE_NEWEST = "1:baseline_0_1_1";
+const BASELINE_NEWEST = "1:baseline_0_1_2";
 const NEWEST = "2:next_for_1104";
 const SHORT = { maxMs: 600, pollMs: 100, capMs: 600 };
 const pools: pg.Pool[] = [];

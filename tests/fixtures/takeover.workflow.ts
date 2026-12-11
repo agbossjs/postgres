@@ -1,3 +1,4 @@
+import { seconds } from "@agboss/core/units";
 import {
   Action,
   ApplicationContext,
@@ -10,6 +11,8 @@ import {
   type ActionHandler,
   type InputOf,
   type OutputOf,
+  AllowAmbientEffects,
+  AllowInProcessState,
 } from "@agboss/core";
 import { DoneDto, JobDto } from "./dto.js";
 import { atGate, emit } from "./process-log.js";
@@ -28,11 +31,17 @@ const whereOf = (applicationContext: ApplicationContext, executionContext: Execu
 });
 
 @Action({
+  timeout: seconds(3600),
+  effect: "at-least-once",
+  reason: "a test fixture: a repeat of its step is harmless",
   name: "prepare-action",
   description: "Prepares the job",
   input: { job: JobDto },
   output: JobDto,
   deps: [ApplicationContext, ExecutionContext],
+})
+@AllowAmbientEffects({
+  reason: "test fixture of the process tests: it logs to stdout and reads the test's environment",
 })
 export class PrepareAction implements ActionHandler<PrepareAction> {
   constructor(
@@ -48,11 +57,20 @@ export class PrepareAction implements ActionHandler<PrepareAction> {
 }
 
 @Action({
+  timeout: seconds(3600),
+  effect: "at-least-once",
+  reason: "a test fixture: a repeat of its step is harmless",
   name: "hold-action",
   description: "Holds the job until its process's gate opens",
   input: { job: JobDto },
   output: DoneDto,
   deps: [ApplicationContext, ExecutionContext],
+})
+@AllowAmbientEffects({
+  reason: "test fixture of the process tests: it logs to stdout and reads the test's environment",
+})
+@AllowInProcessState({
+  reason: "test fixture of the process tests: the gate a test opens is per process",
 })
 export class HoldAction implements ActionHandler<HoldAction> {
   constructor(

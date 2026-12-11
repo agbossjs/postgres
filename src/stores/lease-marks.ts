@@ -6,18 +6,18 @@ import {
   type StopMark,
   type TreeMarks,
 } from "@agboss/core";
-import type { ExecutionTree } from "@agboss/core/stores";
 import type { PoolClient } from "pg";
 import { z } from "zod";
 import { changesOf, firstRowOf } from "../connection/query.js";
 import { escapedText, unescapedText } from "./nul-escape.js";
-import { seedTreeRow } from "./cancel-fence.js";
+import { HOLD_COLUMNS, HoldColumns, holdOfRow } from "./framework-hold.js";
 import { appendStatus } from "./status-log.js";
 import { storeNow } from "./store-time.js";
+import { ROOT_TOKEN, seedFence, WRITE_LOCK, type Tree } from "./tree-fence.js";
 
 /**
- * The stop and pause marks of a tree on PostgreSQL (agbossjs/agboss#1341b, #1341c): columns of the
- * tree's own lease row (`stop_requested_at`, `stop_mode`, `is_externally_paused`,
+ * The stop and pause marks of a tree on PostgreSQL (agbossjs/agboss#1341b, #1341c, #1336): columns of the
+ * tree's own fence row (`agboss_tree_fences`) (`stop_requested_at`, `stop_mode`, `is_externally_paused`,
  * `external_pause_reason`, `external_pause_mode`, `fenced_through_token`), written with the
  * thread's history row in ONE transaction (the DB row is the authority). A tree with no row gets a
  * seed row (token 0, released, never held), written BEFORE the locking read so `FOR UPDATE` always
@@ -26,15 +26,13 @@ import { storeNow } from "./store-time.js";
  * never cleared, a request's time keeps the first (`COALESCE`).
  */
 
-type Tree = Pick<ExecutionTree, "tenantId" | "rootExecutionId">;
-
 /** The time a mark is written at: the database's, or the test's clock (`$3`). */
 const NOW = storeNow(3);
 
 /** The row the marks of a tree read, locked for the write that follows. */
-const ROW_LOCK = "FOR UPDATE";
+const ROW_LOCK = WRITE_LOCK;
 
-const MarksRow = z.object({
+const MarksRow = HoldColumns.extend({
   is_cancelled: z.boolean(),
   stop_mode: z.enum(InterruptMode).nullable(),
   is_externally_paused: z.boolean(),
@@ -44,12 +42,12 @@ const MarksRow = z.object({
 });
 
 const MARK_COLUMNS = `cancel_requested_at IS NOT NULL AS is_cancelled, stop_mode, is_externally_paused,
-  external_pause_reason, external_pause_mode, fenced_through_token`;
+  external_pause_reason, external_pause_mode, fenced_through_token, ${HOLD_COLUMNS}`;
 
 const readMarks = async (database: Pick<PoolClient, "query">, tree: Tree, lock: string) => {
   const row = await firstRowOf(
     database as PoolClient,
-    `SELECT ${MARK_COLUMNS} FROM agboss_execution_leases
+    `SELECT ${MARK_COLUMNS} FROM agboss_tree_fences
      WHERE tenant_id = $1 AND root_execution_id = $2 ${lock}`,
     [tree.tenantId, tree.rootExecutionId],
   );
@@ -57,6 +55,7 @@ const readMarks = async (database: Pick<PoolClient, "query">, tree: Tree, lock: 
 };
 
 const pauseOf = (row: z.infer<typeof MarksRow>): PauseMarks => ({
+  ...(holdOfRow(row) === undefined ? {} : { hold: holdOfRow(row) }),
   ...(row.is_externally_paused
     ? {
         pause: {
@@ -99,6 +98,7 @@ export async function pauseMarksOf(
 ): Promise<PauseMarks> {
   const marks = await marksOf(database, tree);
   return {
+    ...(marks.hold === undefined ? {} : { hold: marks.hold }),
     ...(marks.pause === undefined ? {} : { pause: marks.pause }),
     ...(marks.fencedThroughToken === undefined
       ? {}
@@ -117,16 +117,11 @@ const logged = async (client: PoolClient, write: Write): Promise<void> => {
   if (write.transition !== undefined) await appendStatus(client, write.transition, write.at);
 };
 
-const SEED = `INSERT INTO agboss_execution_leases AS lease (tenant_id, root_execution_id,
-  holder_instance_id, token, expires_at, released`;
-
-/** The stop's upsert: `stop_mode` only escalates, decided in the statement itself, whatever was read before. */
-export const STOP = `${SEED}, stop_requested_at, stop_mode)
-  VALUES ($1, $2, '', 0, ${NOW}, true, ${NOW}, $4)
-  ON CONFLICT (tenant_id, root_execution_id) DO UPDATE SET
-    stop_requested_at = COALESCE(lease.stop_requested_at, EXCLUDED.stop_requested_at),
-    stop_mode = CASE WHEN lease.stop_mode = 'immediate' THEN 'immediate'
-      ELSE EXCLUDED.stop_mode END`;
+/** The stop's write: `stop_mode` only escalates, decided in the statement itself, whatever was read before. */
+export const STOP = `UPDATE agboss_tree_fences SET
+    stop_requested_at = COALESCE(stop_requested_at, ${NOW}),
+    stop_mode = CASE WHEN stop_mode = 'immediate' THEN 'immediate' ELSE $4 END
+  WHERE tenant_id = $1 AND root_execution_id = $2`;
 
 /**
  * Marks the stop in the caller's transaction: once, escalated from `after-step` to `immediate`,
@@ -138,7 +133,7 @@ export async function markStop(
   stop: Write & { readonly mode: InterruptMode },
 ): Promise<void> {
   // seeded, then locked: the read below always locks a row (a missing row locks nothing)
-  await seedTreeRow(client, tree, stop.now);
+  await seedFence(client, tree);
   const before = (await readMarks(client, tree, ROW_LOCK))?.stop_mode ?? undefined;
   const isEscalated = before === InterruptMode.AfterStep && stop.mode === InterruptMode.Immediate;
   if (before !== undefined && !isEscalated) return;
@@ -146,18 +141,18 @@ export async function markStop(
   await logged(client, stop);
 }
 
-/** The pause's upsert: `external_pause_mode` only escalates and `fenced_through_token` only rises (`GREATEST`). */
-export const PAUSE = `${SEED}, is_externally_paused, external_pause_reason,
-  fenced_through_token, external_pause_mode)
-  VALUES ($1, $2, '', 0, ${NOW}, true, true, $4, $5, $6)
-  ON CONFLICT (tenant_id, root_execution_id) DO UPDATE SET
-    is_externally_paused = true, external_pause_reason = EXCLUDED.external_pause_reason,
-    external_pause_mode = CASE WHEN lease.is_externally_paused
-      AND lease.external_pause_mode = 'immediate' THEN 'immediate'
-      ELSE EXCLUDED.external_pause_mode END,
-    fenced_through_token = CASE WHEN $7::boolean THEN
-      GREATEST(COALESCE(lease.fenced_through_token, 0), lease.token)
-      ELSE lease.fenced_through_token END`;
+/**
+ * The pause's write: `external_pause_mode` only escalates and `fenced_through_token` only rises (`GREATEST`) to the
+ * root lease's token as it is when the statement runs — a separate statement after the row's lock, so the token is read
+ * after any lease write that preceded the lock (a lease taken back meanwhile inherits the fence itself).
+ */
+export const PAUSE = `UPDATE agboss_tree_fences SET
+    is_externally_paused = true, external_pause_reason = $3,
+    external_pause_mode = CASE WHEN is_externally_paused AND external_pause_mode = 'immediate'
+      THEN 'immediate' ELSE $4 END,
+    fenced_through_token = CASE WHEN $5::boolean THEN
+      GREATEST(COALESCE(fenced_through_token, 0), ${ROOT_TOKEN}) ELSE fenced_through_token END
+  WHERE tenant_id = $1 AND root_execution_id = $2`;
 
 /** Marks the tree paused from outside, in the caller's transaction (`requestPause`). */
 export async function markPause(
@@ -165,16 +160,14 @@ export async function markPause(
   tree: Tree,
   pause: Write & { readonly request: PauseRequest },
 ): Promise<void> {
-  await seedTreeRow(client, tree, pause.now);
+  await seedFence(client, tree);
   const wasPaused = (await readMarks(client, tree, ROW_LOCK))?.is_externally_paused === true;
-  const isImmediate = pause.request.mode === InterruptMode.Immediate;
   const { reason, mode } = pause.request;
   await changesOf(client, PAUSE, [
-    ...[tree.tenantId, tree.rootExecutionId, pause.now],
+    ...[tree.tenantId, tree.rootExecutionId],
     reason === undefined ? null : escapedText(reason),
-    isImmediate ? 0 : null,
     mode,
-    isImmediate,
+    mode === InterruptMode.Immediate,
   ]);
   if (!wasPaused) await logged(client, pause);
 }
@@ -184,7 +177,7 @@ export async function liftPause(client: PoolClient, tree: Tree, lift: Write): Pr
   if ((await readMarks(client, tree, ROW_LOCK))?.is_externally_paused !== true) return;
   await changesOf(
     client,
-    `UPDATE agboss_execution_leases SET is_externally_paused = false,
+    `UPDATE agboss_tree_fences SET is_externally_paused = false,
        external_pause_reason = NULL, external_pause_mode = NULL
      WHERE tenant_id = $1 AND root_execution_id = $2`,
     [tree.tenantId, tree.rootExecutionId],

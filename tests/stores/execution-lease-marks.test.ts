@@ -67,13 +67,13 @@ const rowOf = async (root: string) =>
   (
     await onSchema(
       database.url(),
-      "SELECT * FROM agboss_execution_leases WHERE tenant_id = 'default' AND root_execution_id = $1",
+      "SELECT * FROM agboss_tree_fences WHERE tenant_id = 'default' AND root_execution_id = $1",
       [root],
     )
   ).rows[0] as Record<string, unknown> | undefined;
 
 describe("the stop mark", () => {
-  it("is on a seed row before the first take, escalates after-step to immediate and never back", async () => {
+  it("is on the tree's fence row before the first take, escalates after-step to immediate and never back", async () => {
     const { leases } = leasesOn();
 
     await leases.requestStop(TREE("stop-1"), InterruptMode.AfterStep);
@@ -82,11 +82,7 @@ describe("the stop mark", () => {
     await leases.requestStop(TREE("stop-1"), InterruptMode.AfterStep);
 
     expect(await leases.stopOf(TREE("stop-1"))).toEqual({ mode: InterruptMode.Immediate });
-    expect(await rowOf("stop-1")).toMatchObject({
-      token: 0,
-      released: true,
-      stop_mode: "immediate",
-    });
+    expect(await rowOf("stop-1")).toMatchObject({ stop_mode: "immediate" });
     expect(await leases.stopOf(TREE("never"))).toBeUndefined();
     const taken = await leases.acquire("default", "stop-1", hours(1));
     expect(taken).toMatchObject({ token: 1 });
@@ -249,6 +245,40 @@ describe("the cluster mirror (agbossjs/agboss#1321e)", () => {
     expect(await leases.markedOf(TREE("mirror-1"))).toMatchObject({
       stop: { mode: InterruptMode.Immediate },
       pause: { mode: InterruptMode.Immediate },
+    });
+  });
+
+  it("a reclaim under an immediate pause inherits its fence, a take that is none does not", async () => {
+    const { leases } = leasesOn();
+    await leases.requestPause(TREE("mirror-take"), { mode: InterruptMode.Immediate });
+    await leases.requestPause(TREE("mirror-reclaim"), { mode: InterruptMode.Immediate });
+
+    await leases.syncClusterLease(leaseOf("mirror-take", 4), { isReclaim: false });
+    await leases.syncClusterLease(leaseOf("mirror-reclaim", 4), { isReclaim: true });
+
+    expect((await leases.pauseOf(TREE("mirror-take"))).fencedThroughToken).not.toBe(4);
+    expect((await leases.pauseOf(TREE("mirror-reclaim"))).fencedThroughToken).toBe(4);
+  });
+
+  it("a reclaim of a lease the row is ahead of changes no fence", async () => {
+    const { leases } = leasesOn();
+    await leases.requestPause(TREE("mirror-behind"), { mode: InterruptMode.Immediate });
+    await leases.syncClusterLease(leaseOf("mirror-behind", 5), { isReclaim: false });
+    const fenced = (await leases.pauseOf(TREE("mirror-behind"))).fencedThroughToken;
+
+    const behind = await leases.syncClusterLease(leaseOf("mirror-behind", 2), { isReclaim: true });
+
+    expect(behind).toEqual({ outcome: ClusterLeaseSyncOutcome.Behind, rowToken: 5 });
+    expect((await leases.pauseOf(TREE("mirror-behind"))).fencedThroughToken).toBe(fenced);
+  });
+
+  it("the marks of a tree with a pause and no hold name no hold, not even an absent one", async () => {
+    const { leases } = leasesOn();
+    await leases.requestPause(TREE("marks-plain"), { mode: InterruptMode.AfterStep, reason: "r" });
+
+    expect(await leases.markedOf(TREE("marks-plain"))).toStrictEqual({
+      isCancelRequested: false,
+      pause: { mode: InterruptMode.AfterStep, reason: "r" },
     });
   });
 

@@ -1,8 +1,9 @@
-import { Injectable, type OnDestroy, type OnInit } from "@agboss/core";
+import { AllowInProcessState, Injectable, type OnDestroy, type OnInit } from "@agboss/core";
 import pg from "pg";
 import { z } from "zod";
 import { migrationsIn } from "../migrations/files.js";
 import { PostgresConnectionClosedError, PostgresSettingsError } from "../errors.js";
+import { PostgresActors } from "../stores/actors/postgres-actors.js";
 import { trackedClientOf } from "./tracked-client.js";
 import { requiredTransaction } from "./ambient.js";
 import { once } from "./once.js";
@@ -54,6 +55,16 @@ const CLOSED = new WeakSet<object>();
 const SETTINGS = new WeakMap<object, PostgresConnectionSettings>();
 
 /**
+ * The connection itself, under any wrapper: the core hands a store the connection behind a guard proxy (the effect
+ * guard, #1459), and the maps above are keyed by the object the constructor made. A data property, so a proxy's
+ * `get` returns it from the target.
+ */
+const SELF = Symbol("agboss.postgres.connection");
+
+const selfOf = (connection: PostgresConnection): PostgresConnection =>
+  (Reflect.get(connection, SELF) as PostgresConnection | undefined) ?? connection;
+
+/**
  * A `LISTEN` on `channel` over a connection of its own, outside `connection`'s pool
  * (agbossjs/agboss#777): what a store's watch is made of — the package's plumbing, not exported
  * (agbossjs/agboss#891). Rejects when its first connection fails.
@@ -62,16 +73,17 @@ export function listenerOf(
   connection: PostgresConnection,
   options: Omit<PostgresListenerOptions, "url" | "livenessSeconds">,
 ): Promise<PostgresListener> {
-  const settings = SETTINGS.get(connection);
+  const own = selfOf(connection);
+  const settings = SETTINGS.get(own);
   if (settings === undefined) throw new Error("a PostgresConnection made outside its constructor");
-  const open = LISTENERS.get(connection);
-  if (open === undefined || CLOSED.has(connection))
+  const open = LISTENERS.get(own);
+  if (open === undefined || CLOSED.has(own))
     return Promise.reject(new PostgresConnectionClosedError());
   const livenessSeconds = settings.watchLivenessSeconds ?? DEFAULT_WATCH_LIVENESS_SECONDS;
   return PostgresListener.open({ ...options, url: settings.url, livenessSeconds }).then(
     (listener) => {
       // the stop began while it opened: the listener is dropped at once, its owner told
-      if (CLOSED.has(connection)) {
+      if (CLOSED.has(own)) {
         listener.destroy();
         throw new PostgresConnectionClosedError();
       }
@@ -93,10 +105,16 @@ export function listenerOf(
  * fails, ends the pool; at `onDestroy`, after its stores, it ends the pool. The DI token a subclass
  * of a PostgreSQL store names in its `deps`.
  */
-@Injectable({ deps: [DATABASE_SETTINGS] })
+@AllowInProcessState({
+  reason:
+    "the connection is a process's own pool: its settings, its open listeners and its closed set are keyed by the connection object, never shared across instances",
+})
+@Injectable({ deps: [DATABASE_SETTINGS], effect: "writes-db" })
 export class PostgresConnection implements OnInit, OnDestroy, OnAbandon {
   /** The instance's pool: every store's statements, every transaction's connection. */
   readonly pool: pg.Pool;
+  /** The actor machinery of the connection (agbossjs/agboss#1471): the key ring the stores' write guard works under. */
+  readonly actors = new PostgresActors();
   readonly #settings: PostgresConnectionSettings;
   readonly #schema: () => Promise<string>;
   /** The pool's clients, from their making to their end (even one still connecting): what `onDestroy` drops by force. */
@@ -109,13 +127,14 @@ export class PostgresConnection implements OnInit, OnDestroy, OnAbandon {
       ...settingsOf(source),
     });
     checkedWatchLivenessOf(this.#settings.watchLivenessSeconds);
+    Object.defineProperty(this, SELF, { value: this });
     SETTINGS.set(this, this.#settings);
     LISTENERS.set(this, new Set());
     // every client is tracked (agbossjs/agboss#954: its socket is dropped at the stop) and timed
     // (agbossjs/agboss#928: its failures are read as store errors)
     const options = {
       ...poolOptionsOf(this.#settings),
-      Client: trackedClientOf(this.#clients, TimedClient),
+      Client: trackedClientOf(this.#clients, TimedClient, this.actors),
     };
     this.pool = timedPool(new pg.Pool(options));
     // an idle connection that fails leaves the pool by itself; the next statement opens a new one,

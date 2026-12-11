@@ -1,7 +1,7 @@
 import type { ExecutionRecordStatus, Turn } from "@agboss/core";
 import type { ExecutionRecordStatusQuery, Page } from "@agboss/core/stores";
 import { rowsOf, type Queryable } from "../../connection/query.js";
-import { RECORD_COLUMNS, RECORD_COLUMNS_OF_R, recordsOf } from "./record-rows.js";
+import { RECORD_COLUMNS, recordsOf } from "./record-rows.js";
 
 /** The reads of records: by thread, by id, by status (recovery), by prompt version. Oldest first. */
 
@@ -62,59 +62,6 @@ export async function recordsByStatus(
        AND seq > COALESCE((SELECT seq FROM agboss_execution_records WHERE id = $2), 0)
        ORDER BY seq LIMIT $3`,
       [status, after ?? null, limit],
-    ),
-  );
-}
-
-/** Original (not replayed) records of a prompt version, a run in flight left out. */
-export async function recordsByVersion(
-  database: Queryable,
-  workflow: string,
-  promptVersion: string,
-  limit: number,
-): Promise<Turn[]> {
-  return recordsOf(
-    await rowsOf(
-      database,
-      `SELECT ${RECORD_COLUMNS} FROM agboss_execution_records WHERE workflow = $1
-       AND prompt_version = $2 AND replay_of IS NULL AND status <> 'running' ORDER BY seq LIMIT $3`,
-      [workflow, promptVersion, limit],
-    ),
-  );
-}
-
-/** Answered records without a score, of one prompt version or of all. */
-export async function unscoredRecords(
-  database: Queryable,
-  workflow: string,
-  promptVersion: string | undefined,
-  limit: number,
-): Promise<Turn[]> {
-  return recordsOf(
-    await rowsOf(
-      database,
-      `SELECT ${RECORD_COLUMNS_OF_R} FROM agboss_execution_records r WHERE r.workflow = $1
-       AND ($2::text IS NULL OR r.prompt_version = $2) AND r.status = 'answered'
-       AND NOT EXISTS (SELECT 1 FROM agboss_execution_scores s WHERE s.record_id = r.id)
-       ORDER BY r.seq LIMIT $3`,
-      [workflow, promptVersion ?? null, limit],
-    ),
-  );
-}
-
-/** The newest `limit` original answered records of a workflow, oldest first. */
-export async function recentOriginalRecords(
-  database: Queryable,
-  workflow: string,
-  limit: number,
-): Promise<Turn[]> {
-  return recordsOf(
-    await rowsOf(
-      database,
-      `SELECT * FROM (SELECT seq, ${RECORD_COLUMNS} FROM agboss_execution_records
-         WHERE workflow = $1 AND replay_of IS NULL AND status = 'answered'
-         ORDER BY seq DESC LIMIT $2) newest ORDER BY seq`,
-      [workflow, limit],
     ),
   );
 }

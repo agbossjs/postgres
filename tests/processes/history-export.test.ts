@@ -6,7 +6,7 @@
  * tenant's, from either process's runs.
  */
 import { execFile } from "node:child_process";
-import { mkdtempSync, readFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -32,15 +32,20 @@ interface Exported {
 
 /** `agboss executions export <whose…>` on the test's schema: the lines it wrote. */
 async function exportRecords(whose: readonly string[]): Promise<Exported[]> {
-  const out = join(mkdtempSync(join(tmpdir(), "agboss-export-")), "records.jsonl");
-  const application = ["--application", "tests/fixtures/process.application.ts"];
-  await promisify(execFile)(
-    process.execPath,
-    [CLI, "executions", "export", ...whose, "--out", out, ...application],
-    { cwd: ROOT, env: processEnvOf(database.url()) },
-  );
-  const lines = readFileSync(out, "utf8").split("\n").filter(Boolean);
-  return lines.map((line) => JSON.parse(line) as Exported);
+  const folder = mkdtempSync(join(tmpdir(), "agboss-export-"));
+  try {
+    const out = join(folder, "records.jsonl");
+    const application = ["--application", "tests/fixtures/process.application.ts"];
+    await promisify(execFile)(
+      process.execPath,
+      [CLI, "executions", "export", ...whose, "--out", out, ...application],
+      { cwd: ROOT, env: processEnvOf(database.url()) },
+    );
+    const lines = readFileSync(out, "utf8").split("\n").filter(Boolean);
+    return lines.map((line) => JSON.parse(line) as Exported);
+  } finally {
+    rmSync(folder, { recursive: true, force: true });
+  }
 }
 
 interface Output {

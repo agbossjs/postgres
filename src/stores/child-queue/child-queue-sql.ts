@@ -1,4 +1,9 @@
-import { ChildPlacement, ExecutionRecordStatus, type QueuedChildExecution } from "@agboss/core";
+import {
+  ChildPlacement,
+  ExecutionRecordStatus,
+  type ChildClaimEligibility,
+  type QueuedChildExecution,
+} from "@agboss/core";
 import { z } from "zod";
 
 /** The rows and statements of `PostgresChildExecutionQueueRepository`. */
@@ -23,6 +28,10 @@ const QueueRow = z.object({
   failure: z.string().nullable(),
   placement: z.enum(ChildPlacement).nullable(),
   exclude_instance_id: z.string().nullable(),
+  build_id: z.string().nullable(),
+  snapshot_hash: z.string().nullable(),
+  build_sequence: z.number().nullable(),
+  entry_key: z.string().nullable(),
 });
 
 /** A row as the contract gives it back. */
@@ -45,8 +54,19 @@ export function childOf(row: unknown): QueuedChildExecution {
     failure: r.failure ?? undefined,
     placement: r.placement ?? undefined,
     excludeInstanceId: r.exclude_instance_id ?? undefined,
+    ...buildOf(r),
   };
 }
+
+/** The build a queued child belongs to (agbossjs/agboss#1465): the four columns, absent when NULL. */
+const buildOf = (
+  r: z.infer<typeof QueueRow>,
+): Pick<QueuedChildExecution, "buildId" | "snapshotHash" | "buildSequence" | "entryKey"> => ({
+  buildId: r.build_id ?? undefined,
+  snapshotHash: r.snapshot_hash ?? undefined,
+  buildSequence: r.build_sequence ?? undefined,
+  entryKey: r.entry_key ?? undefined,
+});
 
 /**
  * What a child queued again keeps of its last run: nothing (no claim, no end, no failure). A
@@ -79,11 +99,13 @@ const OF_TENANT = "AND queued.tenant_id = first.tenant_id";
  */
 export const SAVE = `WITH saved AS (INSERT INTO agboss_child_execution_queue AS queued (tenant_id, execution_id,
     root_execution_id, parent_execution_id, root_workflow, workflow, depth, status, run, queued_at,
-    placement, exclude_instance_id)
-  VALUES ($1, $2, $3, $4, $5, $6, $7, 'queued', $8, $9, $11, $12)
+    placement, exclude_instance_id, build_id, snapshot_hash, build_sequence, entry_key)
+  VALUES ($1, $2, $3, $4, $5, $6, $7, 'queued', $8, $9, $11, $12, $13, $14, $15, $16)
   ON CONFLICT (tenant_id, execution_id) DO UPDATE SET status = 'queued', run = EXCLUDED.run,
     queued_at = EXCLUDED.queued_at, instance_id = NULL ${CLEARED},
-    placement = EXCLUDED.placement, exclude_instance_id = EXCLUDED.exclude_instance_id
+    placement = EXCLUDED.placement, exclude_instance_id = EXCLUDED.exclude_instance_id,
+    build_id = EXCLUDED.build_id, snapshot_hash = EXCLUDED.snapshot_hash,
+    build_sequence = EXCLUDED.build_sequence, entry_key = EXCLUDED.entry_key
   WHERE queued.status = 'paused' OR (queued.status = 'running' AND queued.claimed_at = $10)
   RETURNING 1)
   SELECT pg_notify('${CHILD_QUEUED_CHANNEL}', current_schema()) FROM saved`;
@@ -97,9 +119,9 @@ export const SAVE = `WITH saved AS (INSERT INTO agboss_child_execution_queue AS 
  * statement had already marked and locked the next — so one claim marked many children `running`
  * and answered one; the others ran nowhere.
  */
-export const CLAIM = `WITH first AS MATERIALIZED (
+export const claimOf = (eligible: string): string => `WITH first AS MATERIALIZED (
     SELECT tenant_id, execution_id FROM agboss_child_execution_queue WHERE status = 'queued'
-      ${GENERAL}
+      ${GENERAL} ${eligible}
     ORDER BY depth DESC, queued_at LIMIT 1 ${ROW_LOCK}
   )
   UPDATE agboss_child_execution_queue AS queued
@@ -107,6 +129,33 @@ export const CLAIM = `WITH first AS MATERIALIZED (
   FROM first
   WHERE queued.execution_id = first.execution_id ${OF_TENANT}
   RETURNING queued.*`;
+
+/**
+ * What a claim by a build may take (agbossjs/agboss#1465, ADR-0043), one clause of the claim's own statement so
+ * the choice and the mark are one atomic step: a row naming no snapshot is as before; a row that names one is
+ * taken only when its rank is at most the claimer's and its `(snapshot_hash, entry_key)` is among the pairs the
+ * claimer proved compatible; a NULL rank or entry never passes (fail closed). `first` is the placeholder of the
+ * rank, the next two of the two arrays. No eligibility (an instance with no build): no clause.
+ */
+export function eligibleOf(
+  eligibility: ChildClaimEligibility | undefined,
+  first: number,
+): { readonly sql: string; readonly parameters: readonly unknown[] } {
+  if (eligibility === undefined) return { sql: "", parameters: [] };
+  const rank = `$${String(first)}`;
+  const hashes = `$${String(first + 1)}`;
+  const entries = `$${String(first + 2)}`;
+  return {
+    sql: `AND (snapshot_hash IS NULL OR (build_sequence IS NOT NULL AND entry_key IS NOT NULL
+      AND build_sequence <= ${rank}::integer
+      AND (snapshot_hash, entry_key) IN (SELECT * FROM unnest(${hashes}::text[], ${entries}::text[]))))`,
+    parameters: [
+      eligibility.buildSequence,
+      eligibility.entries.map((entry) => entry.snapshotHash),
+      eligibility.entries.map((entry) => entry.entryKey),
+    ],
+  };
+}
 
 /**
  * The queue's depth (agbossjs/agboss#485): one aggregate over the claims index's `status` prefix —

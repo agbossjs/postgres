@@ -1,3 +1,8 @@
+import { anonymising, bindingKeyring, openingPauses } from "./actors/actor-members.js";
+import { NOTICES_ACTORS, PAUSED_RUNS_ACTORS, PAUSES_ACTORS } from "./actors/anonymise.js";
+import { erasingOn } from "./erasure/erase-by-map.js";
+import type { DataMap } from "@agboss/core";
+import { PAUSED_EXECUTION_DATA_MAP } from "./data-maps/pause-maps.js";
 import { Clock, Injectable, type PauseCancellation, type PauseRecord } from "@agboss/core";
 import type {
   PauseAnswer,
@@ -14,7 +19,7 @@ import { PostgresConnection } from "../connection/postgres-connection.js";
 import { PauseChanges } from "./paused/pause-changes.js";
 import { reassigned } from "./paused/pause-reassign.js";
 import { PauseTimerChanges } from "./paused/pause-timer-changes.js";
-import { PostgresPauseQueryRepository } from "./postgres-pause-queries.repository.js";
+import { PostgresPausePollRepository } from "./postgres-pause-polls.repository.js";
 
 /**
  * `PausedExecutionRepository` on PostgreSQL, contract v2 (#265, #267 S35, #482, agbossjs/agboss#936):
@@ -28,19 +33,39 @@ import { PostgresPauseQueryRepository } from "./postgres-pause-queries.repositor
  * so two instances never claim one. With `PostgresCheckpointSaver` a pause made on one instance is
  * resumed on any. On the application's `@DatabaseStorage({ driver: PostgresDriver({ url }) })`.
  */
-@Injectable({ deps: [PostgresConnection, Clock] })
-export class PostgresPausedExecutionRepository extends PostgresPauseQueryRepository {
+@Injectable({ deps: [PostgresConnection, Clock], effect: "writes-db" })
+export class PostgresPausedExecutionRepository extends PostgresPausePollRepository {
+  /** What the store keeps of a person (agbossjs/agboss#1470, ADR-0037). */
+  static readonly dataMap: DataMap = PAUSED_EXECUTION_DATA_MAP;
+
+  /** Executes the data map's erasure for the scope (agbossjs/agboss#1471, ADR-0037). */
+  readonly eraseData = erasingOn(() => this.connection.pool, PAUSED_EXECUTION_DATA_MAP);
+
+  /** The key the write guard works under (agbossjs/agboss#1471). */
+  readonly bindActorKeyring = bindingKeyring(() => this.connection);
+
+  /** Replaces the actor in the pauses, their mailboxes and the paused runs, found by the `actor_ids` index. */
+  readonly anonymiseActor = anonymising(
+    () => this.connection,
+    [PAUSES_ACTORS, NOTICES_ACTORS, PAUSED_RUNS_ACTORS],
+  );
+
+  /** The pending pauses assigned to an actor, and whether it is their one assignee. */
+  readonly openPausesOf = openingPauses(() => this.connection);
+
   markSentByTenantIdAndPauseId(
     tenantId: string,
     pauseId: string,
     recipients: PauseRecipients,
     externalRef?: string,
+    nextPollAt?: Date,
   ): Promise<boolean> {
     return new PauseTimerChanges(this.connection.pool).markSent(
       tenantId,
       pauseId,
       recipients,
       externalRef,
+      nextPollAt,
     );
   }
 

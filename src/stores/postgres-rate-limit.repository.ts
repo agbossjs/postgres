@@ -1,3 +1,5 @@
+import type { DataMap } from "@agboss/core";
+import { RATE_LIMIT_DATA_MAP } from "./data-maps/service-maps.js";
 import { randomUUID } from "node:crypto";
 import {
   ApplicationContext,
@@ -42,8 +44,11 @@ const PauseRow = z.object({ paused_until: z.date() });
  * Times are the framework `Clock`'s, passed as parameters. `READ COMMITTED` throughout. Listed in
  * `@Application({ providers })` with `postgresUrl`.
  */
-@Injectable({ deps: [PostgresConnection, Clock, ApplicationContext] })
+@Injectable({ deps: [PostgresConnection, Clock, ApplicationContext], effect: "writes-db" })
 export class PostgresRateLimitRepository extends RateLimitRepository {
+  /** What the store keeps of a person (agbossjs/agboss#1470, ADR-0037). */
+  static readonly dataMap: DataMap = RATE_LIMIT_DATA_MAP;
+
   constructor(
     private readonly connection: PostgresConnection,
     private readonly clock: Clock,

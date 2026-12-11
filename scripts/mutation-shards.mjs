@@ -31,6 +31,8 @@ export const SHARDS = {
       "src/stores/postgres-execution-lease.repository.ts",
       "src/stores/postgres-lease-marks.repository.ts",
       "src/stores/lease-marks.ts",
+      "src/stores/framework-hold.ts",
+      "src/stores/tree-fence.ts",
       "src/stores/status-log.ts",
       "src/stores/fence.ts",
       "src/stores/cancel-fence.ts",
@@ -40,7 +42,7 @@ export const SHARDS = {
     tests: [
       CONFORMANCE,
       "tests/contracts/explorer-bites-*.test.ts",
-      "tests/stores/{execution-lease*,cancel-fence,fence-mark,clock-authority,database-time,acceptance-*,minted-thread}.test.ts",
+      "tests/stores/{execution-lease*,cancel-fence,fence-mark,framework-hold*,clock-authority,database-time,acceptance-*,minted-thread}.test.ts",
     ],
   },
   // the fenced effect and the outbound call: one effect per key, the business key's fingerprint,
@@ -69,6 +71,7 @@ export const SHARDS = {
       "src/stores/postgres-paused-execution.repository.ts",
       "src/stores/postgres-paused-runs.repository.ts",
       "src/stores/postgres-pause-queries.repository.ts",
+      "src/stores/postgres-pause-polls.repository.ts",
       "src/stores/paused/*.ts",
     ],
     tests: [CONFORMANCE, "tests/stores/{pause*,paused*}.test.ts"],
@@ -137,11 +140,41 @@ export const SHARDS = {
   // memory rely on
   "execution-records": {
     timeoutMS: 120_000,
-    mutate: ["src/stores/postgres-execution-record.repository.ts", "src/stores/records/*.ts"],
+    mutate: [
+      "src/stores/postgres-execution-record.repository.ts",
+      "src/stores/records/*.ts",
+      "src/stores/builds/*.ts",
+    ],
     tests: [
       CONFORMANCE,
-      "tests/stores/{execution-record*,minted-thread,pause-answer-text}.test.ts",
+      "tests/stores/{execution-record*,minted-thread,pause-answer-text,build-store}.test.ts",
     ],
+  },
+  // the erasure state of the lease store (agbossjs/agboss#1471): the job's epoch and lease (one conditional UPDATE each), the
+  // block a claim of an execution id reads under the tenant's lock, the trees of a scope, the irreversible erased_at
+  "erasure-state": {
+    timeoutMS: 120_000,
+    mutate: ["src/stores/postgres-erasure-leases.repository.ts", "src/stores/erasure/*.ts"],
+    tests: [CONFORMANCE, "tests/stores/{erasure,erase}-*.test.ts"],
+  },
+  // the actors (agbossjs/agboss#1469, #1471): the actor tables and their locks, the membership rewrites, the HMAC-keyed
+  // anonymisation of a rotating keyring and of the mailbox, the reassignment of open pauses; one scope erased, the rest kept
+  actors: {
+    timeoutMS: 120_000,
+    mutate: ["src/stores/actors/*.ts"],
+    tests: [CONFORMANCE, "tests/stores/actor-*.test.ts"],
+  },
+  // the execution history (agbossjs/agboss#1030, #865): the save that keeps the stored row's feedback,
+  // anomalies and first start, the atomic append of feedback and of one anomaly mark per code, the
+  // payload compaction that never strips a row with either, and the keyset of the filtered query
+  "execution-history": {
+    timeoutMS: 120_000,
+    mutate: [
+      "src/stores/postgres-execution-history.repository.ts",
+      "src/stores/history/history-statements.ts",
+      "src/stores/history/history-search.ts",
+    ],
+    tests: [CONFORMANCE, "tests/stores/execution-history*.test.ts"],
   },
   // the execution tree store (agbossjs/postgres#133, agbossjs/agboss#133): `saveIfAbsentInTree`, one `INSERT ... ON
   // CONFLICT DO NOTHING RETURNING`, is the only guard of every once-only key of a tree: the public `saveIfAbsent` of
@@ -152,14 +185,15 @@ export const SHARDS = {
     mutate: ["src/stores/postgres-execution-tree.repository.ts"],
     tests: [CONFORMANCE, "tests/stores/{execution-tree,acceptance-text}.test.ts"],
   },
-  // the checkpoint saver (agbossjs/agboss#1165): the latest checkpoint of a thread by its step,
-  // and the version a branch of one checkpoint gets, which its blobs rely on
+  // the 2-table checkpoint saver (agbossjs/agboss#1165, #1471): the latest checkpoint of a thread by its
+  // stored step, the tree each row carries (tenant, root), the erased-tree check in the write's own
+  // transaction, and the statements of a task's pending writes (regular kept, special replaced)
   checkpoints: {
     timeoutMS: 120_000,
-    mutate: ["src/stores/postgres-checkpoint-saver.ts", "src/stores/checkpoint-root.ts"],
+    mutate: ["src/stores/postgres-checkpoint-saver.ts", "src/stores/checkpoints/*.ts"],
     tests: [
       CONFORMANCE,
-      "tests/stores/{checkpoint-saver,checkpoint-latest-by-step,checkpoint-root,checkpoint-root-recorded,checkpoint-root-config,checkpoint-root-locks}.test.ts",
+      "tests/stores/{checkpoint-saver,checkpoint-saver-statements,checkpoint-latest-by-step,checkpoint-root,checkpoint-root-locks,checkpoint-tenant-reads}.test.ts",
     ],
   },
   // the schema: the migrations, their history and its check, the checkpoint tables, the live-lease
@@ -207,17 +241,17 @@ export const NON_SHARDED_SRC = new Set([
   "src/driver.ts",
   "src/connection/driver-settings.ts",
   "src/redaction.ts",
-  // No compare-and-set, claim or once-only write in these two, so no guarantee of the bar to
-  // mutate: the audit log is an append-only `INSERT` read back in the order of its time and its
-  // identity, and the history is a last-write-wins upsert read by period; their order and paging
-  // are read by the contracts and tests/stores, and a shard would be worth it only for those reads
+  // No compare-and-set, claim or once-only write in these: the audit log is an append-only `INSERT` read
+  // back in the order of its time and its identity; the history's row reader only parses what a row holds
   "src/stores/postgres-execution-audit-log.repository.ts",
   "src/stores/audit-log/audit-event-rows.ts",
-  "src/stores/postgres-execution-history.repository.ts",
   "src/stores/history/history-rows.ts",
-  // the window of a paged listing (the cursor is a position the page gave): read by the history's
-  // paging tests, pure
-  "src/stores/listing-window.ts",
+  // the data maps: declarations of what each column holds, read by the data map contract against the real schema (no behaviour)
+  "src/stores/data-maps/builders.ts",
+  "src/stores/data-maps/lease-maps.ts",
+  "src/stores/data-maps/pause-maps.ts",
+  "src/stores/data-maps/record-maps.ts",
+  "src/stores/data-maps/service-maps.ts",
 ]);
 
 /** The shard `MUTATION_SHARD` names (default `fencing`); a name of none fails. */

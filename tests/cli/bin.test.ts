@@ -25,7 +25,7 @@ describe("the agboss-postgres bin (a Kubernetes Job)", () => {
       (error: unknown) => error,
     );
 
-    expect(first.stdout).toContain("applied 0001_baseline_0_1_1");
+    expect(first.stdout).toContain("applied 0001_baseline_0_1_2");
     expect(second.stdout).toMatch(/nothing to apply: t_\w+ is at migration 1/);
     expect(usage).toMatchObject({
       code: 2,

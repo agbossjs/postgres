@@ -2,7 +2,6 @@ import pg from "pg";
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { migratePostgres, PostgresStepIndexError } from "../../src/index.js";
 import { migrationsIn } from "../../src/migrations/files.js";
 import { createSchema as createSchemaOf, migrateWith } from "../../src/migrations/migrate.js";
 import { BlackholeProxy } from "../support/blackhole-proxy.js";
@@ -16,7 +15,7 @@ import {
 } from "../support/database.js";
 import { emptyFolder } from "../support/migration-folders.js";
 import { historyOf, tablesOf } from "../support/schema-dump.js";
-import { until, validityOf } from "../support/step-index.js";
+import { until } from "../support/until.js";
 
 /**
  * One migration run (`migrateWith`) beyond what it applies: the schema it creates when another run
@@ -107,39 +106,6 @@ describe("migrateWith: one run", () => {
 
     expect(await tablesOf(elsewhere.url)).toEqual(["first_table"]);
     expect(await tablesOf(target.url)).toContain("second_table");
-  });
-
-  it("a run that builds the index in the background reports no stepIndex", async () => {
-    const { url } = await fresh();
-
-    const report = await migrateWith({ url }, migrationsIn(), true);
-
-    expect(Object.keys(report)).not.toContain("stepIndex");
-    expect(report.applied).toHaveLength(1);
-    await until(async () => (await validityOf(url)) === true);
-  });
-
-  it("a step index that fails before its build (the signal) is PostgresStepIndexError with the report", async () => {
-    const { url } = await fresh();
-    await migratePostgres({ url });
-    const stopped = new Error("stopped at the index step");
-    const controller = new AbortController();
-    let checks = 0;
-    // the run checks its signal before it connects, under the lock, then (nothing pending) at the index step
-    Object.defineProperty(controller.signal, "throwIfAborted", {
-      value: () => {
-        checks += 1;
-        if (checks === 3) throw stopped;
-      },
-    });
-
-    const error = await rejectionOf(
-      migrateWith({ url, signal: controller.signal }, migrationsIn()),
-    );
-
-    expect(error).toBeInstanceOf(PostgresStepIndexError);
-    expect(error).toMatchObject({ report: { applied: [], version: 1 }, invalidIndexLeft: false });
-    expect(error instanceof Error ? error.cause : undefined).toBe(stopped);
   });
 
   it("ends its pool: no session of the run stays open", async () => {

@@ -10,6 +10,8 @@ export default defineConfig({
     include: ["tests/faults/**/*.test.ts"],
     expect: { requireAssertions: true },
     globalSetup: ["./tests/support/global-setup.ts"],
+    // every test file's own TMPDIR, removed with it (tests/support/private-tmpdir.ts)
+    setupFiles: ["./tests/support/private-tmpdir.ts"],
     fileParallelism: false,
     hookTimeout: 60_000,
   },

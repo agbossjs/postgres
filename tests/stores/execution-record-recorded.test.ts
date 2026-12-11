@@ -1,6 +1,6 @@
 import { ExecutionRecordStatus } from "@agboss/core";
 import { describe, expect, it } from "vitest";
-import { deleteIdleThreads } from "../../src/stores/records/record-idle.js";
+import { deleteIdleThreads, newIdleCursors } from "../../src/stores/records/record-idle.js";
 import { claimExisting } from "../../src/stores/records/record-writes.js";
 import { completeUnlessInterrupted } from "../../src/stores/records/record-interrupt.js";
 import { outcomeOf } from "../support/stores.js";
@@ -18,7 +18,7 @@ const READ = "SELECT tenant_id, run_id FROM agboss_execution_records WHERE id = 
 const inTransaction = (sent: readonly Sent[]): readonly Sent[] =>
   sent.filter(({ sql }) => !/^(BEGIN|COMMIT|ROLLBACK)$/u.test(sql));
 const leaseStatements = (sent: readonly Sent[]): readonly Sent[] =>
-  sent.filter(({ sql }) => sql.includes("agboss_execution_leases"));
+  sent.filter(({ sql }) => sql.includes("agboss_tree_fences"));
 const completions = (sent: readonly Sent[]): readonly Sent[] =>
   sent.filter(({ sql }) => sql.startsWith("UPDATE agboss_execution_records SET reply_with"));
 
@@ -54,10 +54,10 @@ describe("completeUnlessInterrupted", () => {
     const written = await completeUnlessInterrupted(pool, "turn-1", OUTCOME, { now: NOW });
 
     const [seed, marks] = leaseStatements(sent);
-    expect(seed?.sql).toContain("INSERT INTO agboss_execution_leases");
-    expect(seed?.values).toEqual(["acme", "run-7", NOW]);
+    expect(seed?.sql).toContain("INSERT INTO agboss_tree_fences");
+    expect(seed?.values).toEqual(["acme", "run-7"]);
     expect(squeezed(marks?.sql ?? "")).toBe(
-      "SELECT cancel_requested_at IS NOT NULL OR stop_mode IS NOT NULL AS is_interrupted FROM agboss_execution_leases WHERE tenant_id = $1 AND root_execution_id = $2 FOR SHARE",
+      "SELECT cancel_requested_at IS NOT NULL OR stop_mode IS NOT NULL AS is_interrupted FROM agboss_tree_fences WHERE tenant_id = $1 AND root_execution_id = $2 FOR SHARE",
     );
     expect(marks?.values).toEqual(["acme", "run-7"]);
     expect(completions(sent)).toHaveLength(1);
@@ -109,13 +109,16 @@ describe("deleteIdleThreads", () => {
 
   it("removes a thread no live record holds: the scores first, the live statuses named, then the rest", async () => {
     const { pool, sent } = recordedPool([
-      [{ tenant_id: "acme", id: "thread-1" }],
+      [{ tenant_id: "acme", id: "thread-1", last_active_at: new Date("2026-01-01T00:00:00.000Z") }],
       [{ run_id: "run-1" }],
       [{ "?column?": 1 }],
     ]);
 
-    const removed = await deleteIdleThreads(pool, new Map([["desk-workflow", CUTOFF]]), () =>
-      Promise.resolve(true),
+    const removed = await deleteIdleThreads(
+      pool,
+      new Map([["desk-workflow", CUTOFF]]),
+      () => Promise.resolve(true),
+      newIdleCursors(),
     );
 
     expect(removed).toBe(1);
@@ -128,22 +131,20 @@ describe("deleteIdleThreads", () => {
       ["running", "paused", "queued"],
       ["run-1"],
     ]);
-    const scores = sent.find(({ sql }) => sql.includes("DELETE FROM agboss_execution_scores"));
-    expect(squeezed(scores?.sql ?? "")).toBe(
-      "DELETE FROM agboss_execution_scores WHERE record_id IN (SELECT id FROM agboss_execution_records WHERE tenant_id = $1 AND thread_id = $2)",
-    );
-    expect(scores?.values).toEqual(["acme", "thread-1"]);
   });
 
   it("a thread a live record came back to is kept: nothing of it is deleted", async () => {
     const { pool, sent } = recordedPool([
-      [{ tenant_id: "acme", id: "thread-1" }],
+      [{ tenant_id: "acme", id: "thread-1", last_active_at: new Date("2026-01-01T00:00:00.000Z") }],
       [{ run_id: "run-1" }],
       [],
     ]);
 
-    const removed = await deleteIdleThreads(pool, new Map([["desk-workflow", CUTOFF]]), () =>
-      Promise.resolve(true),
+    const removed = await deleteIdleThreads(
+      pool,
+      new Map([["desk-workflow", CUTOFF]]),
+      () => Promise.resolve(true),
+      newIdleCursors(),
     );
 
     expect(removed).toBe(0);
@@ -153,14 +154,19 @@ describe("deleteIdleThreads", () => {
   it("a thread with a run that has not ended is kept, asked once per run", async () => {
     const asked: string[] = [];
     const { pool, sent } = recordedPool([
-      [{ tenant_id: "acme", id: "thread-1" }],
+      [{ tenant_id: "acme", id: "thread-1", last_active_at: new Date("2026-01-01T00:00:00.000Z") }],
       [{ run_id: "run-1" }, { run_id: "run-2" }],
     ]);
 
-    const removed = await deleteIdleThreads(pool, new Map([["desk-workflow", CUTOFF]]), (tree) => {
-      asked.push(tree.rootExecutionId);
-      return Promise.resolve(false);
-    });
+    const removed = await deleteIdleThreads(
+      pool,
+      new Map([["desk-workflow", CUTOFF]]),
+      (tree) => {
+        asked.push(tree.rootExecutionId);
+        return Promise.resolve(false);
+      },
+      newIdleCursors(),
+    );
 
     expect(removed).toBe(0);
     expect(asked).toEqual(["run-1"]);
@@ -198,5 +204,63 @@ describe("claimExisting", () => {
     await expect(claimExisting(pool, claim, NOW)).rejects.toThrow("another owner");
 
     expect(updates(sent)).toEqual([]);
+  });
+});
+
+describe("deleteIdleThreads: the sweep's cursor (agbossjs/agboss#1303c)", () => {
+  const CUTOFF = new Date("2026-02-01T00:00:00.000Z");
+  const page = (count: number, from = 0) =>
+    Array.from({ length: count }, (_, index) => ({
+      tenant_id: "acme",
+      id: `thread-${String(from + index).padStart(3, "0")}`,
+      last_active_at: new Date(Date.UTC(2026, 0, 1, 0, 0, from + index)),
+    }));
+
+  it("a full page that kept every thread leaves the cursor at its last one; the next look starts after it", async () => {
+    const cursors = newIdleCursors();
+    // 100 threads, every run live: nothing is removed, the page is full, so the look reads the next page, which is short
+    const { pool, sent } = recordedPool([
+      page(100),
+      ...Array.from({ length: 100 }, () => [{ run_id: "run" }]),
+      page(1, 100),
+      [{ run_id: "run" }],
+    ]);
+
+    const removed = await deleteIdleThreads(
+      pool,
+      new Map([["desk-workflow", CUTOFF]]),
+      () => Promise.resolve(false),
+      cursors,
+    );
+
+    expect(removed).toBe(0);
+    const scans = sent.filter(({ sql }) => sql.includes("FROM agboss_threads WHERE workflow = $1"));
+    expect(scans).toHaveLength(2);
+    expect(scans[0]?.values.slice(3)).toEqual([null, null, null]);
+    expect(scans[1]?.values.slice(3)).toEqual([
+      new Date(Date.UTC(2026, 0, 1, 0, 0, 99)),
+      "acme",
+      "thread-099",
+    ]);
+    // the short page ended the list: the cursor wrapped round
+    expect(cursors.has("desk-workflow")).toBe(false);
+  });
+
+  it("a look cut short by its own bound keeps its cursor for the next look", async () => {
+    const cursors = newIdleCursors();
+    const full = (from: number) => [
+      page(100, from),
+      ...Array.from({ length: 100 }, () => [{ run_id: "run" }]),
+    ];
+    const { pool } = recordedPool(Array.from({ length: 10 }, (_, look) => full(look * 100)).flat());
+
+    await deleteIdleThreads(
+      pool,
+      new Map([["desk-workflow", CUTOFF]]),
+      () => Promise.resolve(false),
+      cursors,
+    );
+
+    expect(cursors.get("desk-workflow")?.threadId).toBe("thread-999");
   });
 });

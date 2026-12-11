@@ -32,6 +32,9 @@ jobs:
             a2a-tasks,
             mesh-requests,
             execution-records,
+            erasure-state,
+            actors,
+            execution-history,
             execution-tree,
             checkpoints,
           ]

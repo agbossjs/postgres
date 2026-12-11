@@ -16,6 +16,9 @@ export const CONTRACTS_OF_SHARD: Readonly<Record<string, readonly (keyof StoreSe
   "a2a-tasks": ["a2aTask", "a2aDirectMessage"],
   "mesh-requests": ["meshRequest"],
   "execution-records": ["executionRecord"],
+  "erasure-state": ["executionLease"],
+  actors: ["executionLease"],
+  "execution-history": ["executionHistory"],
   "execution-tree": ["executionTree"],
   checkpoints: ["checkpointSaver"],
   money: ["costLedger", "rateLimit", "childExecutionQueue"],
@@ -31,4 +34,31 @@ export function storesOfShard(
   return Object.fromEntries(
     Object.entries(stores).filter(([key]) => keep.some((kept) => kept === key)),
   );
+}
+
+const FENCING_CONTRACTS = ["fencedEffect", "outboundCall", "executionAuditLog"] as const;
+
+/**
+ * The fencing contracts a shard keeps a lease store without (the core refuses a set with leases that neither
+ * gives them nor lists them in `without`, `store-conformance.missing-fencing-contract`): the ones its stores leave out.
+ */
+export function withoutOfShard(
+  shard: string | undefined = process.env.MUTATION_SHARD,
+): readonly (typeof FENCING_CONTRACTS)[number][] {
+  const keep = shard === undefined ? undefined : CONTRACTS_OF_SHARD[shard];
+  if (keep?.includes("executionLease") !== true) return [];
+  return FENCING_CONTRACTS.filter((key) => !keep.includes(key));
+}
+
+/** The shards whose mutants only the erasure contract (a canary in every column, one scope erased) kills. */
+const SHARDS_OF_THE_ERASURE_CONTRACT: readonly string[] = [
+  "erasure-state",
+  "actors",
+  "execution-records",
+  "effects-and-calls",
+];
+
+/** Whether the erasure contract runs: outside a mutation run, and in the shards of the erasure's own modules. */
+export function runsErasure(shard: string | undefined = process.env.MUTATION_SHARD): boolean {
+  return shard === undefined || SHARDS_OF_THE_ERASURE_CONTRACT.includes(shard);
 }

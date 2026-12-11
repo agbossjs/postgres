@@ -7,6 +7,9 @@ import {
 import { z } from "zod";
 import { PostgresConnection } from "../connection/postgres-connection.js";
 import { changesOf, firstRowOf } from "../connection/query.js";
+import { inPoolTransaction } from "../connection/transaction.js";
+import { ActorShape } from "@agboss/core/stores";
+import { guardedValue } from "./actors/postgres-actors.js";
 import { pausedRunJsonOf, pausedRunOfJson } from "./framework-json.js";
 import { assertPausedRunInstants } from "./paused/pause-instants.js";
 import { PauseRows, recordOfRow } from "./paused/pause-rows.js";
@@ -65,23 +68,22 @@ export abstract class PostgresPausedRunRepository extends PausedExecutionReposit
   async save(paused: PausedExecution): Promise<void> {
     const { run } = paused;
     assertPausedRunInstants(run);
-    await changesOf(
-      this.connection.pool,
-      `INSERT INTO agboss_paused_executions
-         (tenant_id, thread_id, run_id, run, workflow_version, config_hash, paused_at)
-       VALUES ($1, $2, $3, $4, $5, $6, $7)
-       ON CONFLICT (tenant_id, thread_id) DO UPDATE SET run_id = EXCLUDED.run_id,
-         run = EXCLUDED.run ${VERSIONED}`,
-      [
-        run.tenantId,
-        run.threadId,
-        run.runId,
-        pausedRunJsonOf(run),
-        paused.workflowVersion,
-        paused.configHash,
-        this.clock.now(),
-      ],
-    );
+    // one transaction: the write guard reads the tenant's rewrites in it (agbossjs/agboss#1471)
+    await inPoolTransaction(this.connection.pool, async (client) => {
+      const guarded = await guardedValue(client, run.tenantId, ActorShape.PausedRun, run);
+      await changesOf(
+        client,
+        `INSERT INTO agboss_paused_executions
+           (tenant_id, thread_id, run_id, run, workflow_version, config_hash, paused_at, actor_ids)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8::text[])
+         ON CONFLICT (tenant_id, thread_id) DO UPDATE SET run_id = EXCLUDED.run_id,
+           run = EXCLUDED.run, actor_ids = EXCLUDED.actor_ids ${VERSIONED}`,
+        [
+          ...[run.tenantId, run.threadId, run.runId, pausedRunJsonOf(guarded.value)],
+          ...[paused.workflowVersion, paused.configHash, this.clock.now(), [...guarded.ids]],
+        ],
+      );
+    });
   }
 
   async deleteByTenantIdAndThreadId(tenantId: string, threadId: string): Promise<void> {

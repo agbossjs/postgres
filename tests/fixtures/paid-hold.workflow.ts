@@ -11,8 +11,10 @@ import {
   type ActionHandler,
   type InputOf,
   type OutputOf,
+  AllowAmbientEffects,
+  AllowInProcessState,
 } from "@agboss/core";
-import { usd } from "@agboss/core/units";
+import { seconds, usd } from "@agboss/core/units";
 import { DoneDto, JobDto } from "./dto.js";
 import { atGate, emit } from "./process-log.js";
 
@@ -23,11 +25,20 @@ import { atGate, emit } from "./process-log.js";
  */
 
 @Action({
+  timeout: seconds(3600),
+  effect: "at-least-once",
+  reason: "a test fixture: a repeat of its step is harmless",
   name: "wait-action",
   description: "Waits at its process's gate",
   input: { job: JobDto },
   output: JobDto,
   deps: [ApplicationContext, ExecutionContext],
+})
+@AllowAmbientEffects({
+  reason: "test fixture of the process tests: it logs to stdout and reads the test's environment",
+})
+@AllowInProcessState({
+  reason: "test fixture of the process tests: the gate a test opens is per process",
 })
 export class WaitAction implements ActionHandler<WaitAction> {
   constructor(
@@ -44,11 +55,17 @@ export class WaitAction implements ActionHandler<WaitAction> {
 }
 
 @Action({
+  timeout: seconds(3600),
+  effect: "at-least-once",
+  reason: "a test fixture: a repeat of its step is harmless",
   name: "paid-action",
   description: "Pays a service $1 for the job",
   input: { job: JobDto },
   output: DoneDto,
   deps: [ApplicationContext, SpendRecorder],
+})
+@AllowAmbientEffects({
+  reason: "test fixture of the process tests: it logs to stdout and reads the test's environment",
 })
 export class PaidAction implements ActionHandler<PaidAction> {
   constructor(

@@ -1,3 +1,6 @@
+import { erasingOn } from "./erasure/erase-by-map.js";
+import type { DataMap } from "@agboss/core";
+import { EXECUTION_TREE_DATA_MAP } from "./data-maps/record-maps.js";
 import {
   ExecutionTreeRepository,
   Injectable,
@@ -7,6 +10,8 @@ import {
 import { z } from "zod";
 import { PostgresConnection } from "../connection/postgres-connection.js";
 import { changesOf, firstRowOf } from "../connection/query.js";
+import { inPoolTransaction } from "../connection/transaction.js";
+import { checkTreeNotErased } from "./cancel-fence.js";
 import { escapedJsonOf, unescapedJson } from "./nul-escape.js";
 
 /** A stored value as JSON gives it back: what `saveIfAbsentInTree` wrote. */
@@ -29,8 +34,14 @@ const ValueRow = z.object({ value: z.unknown() });
  * instances saving one key exactly one gets `true` (the other's insert waits for the first's
  * row, then does nothing). Listed in `@Application({ providers })` with `postgresUrl`.
  */
-@Injectable({ deps: [PostgresConnection] })
+@Injectable({ deps: [PostgresConnection], effect: "writes-db" })
 export class PostgresExecutionTreeRepository extends ExecutionTreeRepository {
+  /** What the store keeps of a person (agbossjs/agboss#1470, ADR-0037). */
+  static readonly dataMap: DataMap = EXECUTION_TREE_DATA_MAP;
+
+  /** Executes the data map's erasure for the scope (agbossjs/agboss#1471, ADR-0037). */
+  readonly eraseData = erasingOn(() => this.connection.pool, EXECUTION_TREE_DATA_MAP);
+
   constructor(private readonly connection: PostgresConnection) {
     super();
   }
@@ -44,12 +55,16 @@ export class PostgresExecutionTreeRepository extends ExecutionTreeRepository {
     key: string,
     value: ExecutionTreeValue,
   ): Promise<boolean> {
-    const saved = await changesOf(
-      this.connection.pool,
-      `INSERT INTO agboss_execution_tree_keys (tenant_id, root_execution_id, tree_key, value)
-       VALUES ($1, $2, $3, $4::jsonb) ON CONFLICT DO NOTHING RETURNING 1`,
-      [tree.tenantId, tree.rootExecutionId, key, escapedJsonOf(value)],
-    );
+    // an erased tree refuses the write, read in the write's own transaction (agbossjs/agboss#1471, decision 25)
+    const saved = await inPoolTransaction(this.connection.pool, async (client) => {
+      await checkTreeNotErased(client, tree, "saveInTree");
+      return changesOf(
+        client,
+        `INSERT INTO agboss_execution_tree_keys (tenant_id, root_execution_id, tree_key, value)
+         VALUES ($1, $2, $3, $4::jsonb) ON CONFLICT DO NOTHING RETURNING 1`,
+        [tree.tenantId, tree.rootExecutionId, key, escapedJsonOf(value)],
+      );
+    });
     return saved === 1;
   }
 

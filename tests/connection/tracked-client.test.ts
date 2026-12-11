@@ -139,3 +139,14 @@ describe("agbossjs/postgres#129: trackedClientOf", () => {
     expect(client.listenerCount("error")).toBe(1);
   });
 });
+
+describe("the actor machinery of the connection (agbossjs/agboss#1471)", () => {
+  it("is on each client as `actors` when the pool gave one, and on none otherwise", () => {
+    const actors = { keyring: undefined };
+    const Tracked = trackedClientOf(new Set(), Base, actors);
+    const Bare = trackedClientOf(new Set(), Base);
+
+    expect(Reflect.get(new Tracked("postgres://u@h/db"), "actors")).toBe(actors);
+    expect(Reflect.has(new Bare("postgres://u@h/db"), "actors")).toBe(false);
+  });
+});

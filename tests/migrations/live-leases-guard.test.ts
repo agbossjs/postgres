@@ -62,7 +62,7 @@ describe("#1104: migrate refuses while an execution lease is live", () => {
     });
     expect((error as Error).message).toMatch(/3 live execution lease/);
     expect((error as Error).message).toMatch(/allowLiveLeases/);
-    expect((await historyOf(url)).at(-1)).toBe("1:baseline_0_1_1");
+    expect((await historyOf(url)).at(-1)).toBe("1:baseline_0_1_2");
   });
 
   it("AC1: the samples are at most 5 holders, the count is all of them", async () => {

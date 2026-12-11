@@ -59,8 +59,11 @@ describe("the answer log's column", () => {
 
         await write(pool, "default", "root-1", answerAt("2026-03-29T00:30:00.123Z"));
 
-        expect(sent[0]?.values[3]).toBe("2026-03-29T00:30:00.123Z");
-        expect(JSON.parse(String(sent[0]?.values[4]))).toMatchObject({
+        const insert = sent.find(({ sql }) => sql.startsWith("INSERT INTO agboss_pause_answers"));
+        expect(insert?.values[3]).toBe("2026-03-29T00:30:00.123Z");
+        // the index an anonymisation finds the row by: the answering actor
+        expect(insert?.values[5]).toEqual(["manager-17"]);
+        expect(JSON.parse(String(insert?.values[4]))).toMatchObject({
           askedAt: "2026-03-29T00:30:00.123Z",
           resolvedAt: "2026-03-29T01:00:00.000Z",
         });

@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   migratePostgres,
   PostgresMigrationChangedError,
+  PostgresSchemaIncompatibleError,
   PostgresSchemaTooNewError,
 } from "../../src/index.js";
 import { migrationsIn } from "../../src/migrations/files.js";
@@ -10,7 +11,7 @@ import { freshSchema, onSchema, serverUrl, urlOnSchema } from "../support/databa
 import { migrationsFolder } from "../support/migration-folders.js";
 import { historyOf, schemaDumpOf, tablesOf } from "../support/schema-dump.js";
 
-const PACKAGE_MIGRATIONS = ["1:baseline_0_1_1"];
+const PACKAGE_MIGRATIONS = ["1:baseline_0_1_2"];
 
 /** Two later releases' migrations: the baseline is 0001, so the next ones are 0002 and 0003. */
 const LATER = {
@@ -36,19 +37,12 @@ describe("migratePostgres (AC5)", () => {
 
     expect(first.applied.map((m) => `${String(m.version)}:${m.name}`)).toEqual(PACKAGE_MIGRATIONS);
     expect(first.version).toBe(1);
-    expect(first.checkpointMigrations).toBeGreaterThan(0);
-    expect(first.stepIndex).toBe("built");
-    expect(second).toEqual({
-      ...first,
-      applied: [],
-      checkpointMigrations: 0,
-      stepIndex: "present",
-    });
+    expect(second).toEqual({ ...first, applied: [] });
     expect(await schemaDumpOf(url)).toBe(dumped);
     expect(await historyOf(url)).toEqual(PACKAGE_MIGRATIONS);
   });
 
-  it("creates every store's tables and LangGraph's checkpoint tables in the URL's schema", async () => {
+  it("creates every store's tables, the checkpoint tables among them, in the URL's schema", async () => {
     const url = await freshSchema();
 
     const report = await migratePostgres({ url });
@@ -58,18 +52,24 @@ describe("migratePostgres (AC5)", () => {
       "agboss_a2a_direct_messages",
       "agboss_a2a_messages",
       "agboss_a2a_tasks",
+      "agboss_actor_rewrites",
+      "agboss_build_instances",
+      "agboss_builds",
+      "agboss_checkpoint_writes",
+      "agboss_checkpoints",
       "agboss_child_execution_queue",
-      "agboss_config_versions",
       "agboss_cost_counters",
       "agboss_cost_entries",
       "agboss_cost_entries_pruned",
       "agboss_cost_max_spend",
+      "agboss_erasure_blocks",
+      "agboss_erasure_jobs",
+      "agboss_execution_builds",
       "agboss_execution_history",
       "agboss_execution_ids",
       "agboss_execution_lease_events",
       "agboss_execution_leases",
       "agboss_execution_records",
-      "agboss_execution_scores",
       "agboss_execution_summaries",
       "agboss_execution_tree_keys",
       "agboss_fenced_effect_business_results",
@@ -86,12 +86,10 @@ describe("migratePostgres (AC5)", () => {
       "agboss_rate_limit_slots",
       "agboss_rate_limit_window_buckets",
       "agboss_schema_migrations",
+      "agboss_snapshots",
       "agboss_thread_status_transitions",
       "agboss_threads",
-      "checkpoint_blobs",
-      "checkpoint_migrations",
-      "checkpoint_writes",
-      "checkpoints",
+      "agboss_tree_fences",
     ]);
   });
 
@@ -134,7 +132,7 @@ describe("migratePostgres (AC5)", () => {
     const url = await freshSchema();
     await migratePostgres({ url });
     const changed = migrationsFolder({
-      "0001_baseline_0_1_1.sql": "CREATE TABLE edited_after_release (id integer);",
+      "0001_baseline_0_1_2.sql": "CREATE TABLE edited_after_release (id integer);",
       "0002_after_it.sql": "CREATE TABLE after_it (id integer);",
     });
 
@@ -144,7 +142,7 @@ describe("migratePostgres (AC5)", () => {
     expect(error).toMatchObject({
       code: "postgres.migration-changed",
       version: 1,
-      migration: "baseline_0_1_1",
+      migration: "baseline_0_1_2",
     });
     expect(await historyOf(url)).toEqual(PACKAGE_MIGRATIONS);
     expect(await tablesOf(url)).not.toContain("after_it");
@@ -152,15 +150,30 @@ describe("migratePostgres (AC5)", () => {
 
   it("an applied migration renamed in the package fails the run", async () => {
     const url = await freshSchema();
+    await migrateWith(
+      { url },
+      migrationsIn(
+        migrationsFolder({ "0002_second_release.sql": LATER["0002_second_release.sql"] }),
+      ),
+    );
+    const renamed = migrationsFolder({ "0002_second.sql": LATER["0002_second_release.sql"] });
+
+    await expect(migrateWith({ url }, migrationsIn(renamed))).rejects.toBeInstanceOf(
+      PostgresMigrationChangedError,
+    );
+  });
+
+  it("the baseline renamed in the package is another release's schema: PostgresSchemaIncompatibleError", async () => {
+    const url = await freshSchema();
     await migratePostgres({ url });
     const sql = migrationsIn()[0]?.sql ?? "";
     const renamed = migrationsFolder({
-      "0001_baseline_0_1_1.sql": null,
+      "0001_baseline_0_1_2.sql": null,
       "0001_baseline.sql": sql,
     });
 
     await expect(migrateWith({ url }, migrationsIn(renamed))).rejects.toBeInstanceOf(
-      PostgresMigrationChangedError,
+      PostgresSchemaIncompatibleError,
     );
   });
 
@@ -199,7 +212,6 @@ describe("migratePostgres (AC5)", () => {
       { version: 2, name: "second_release" },
       { version: 3, name: "third_release" },
     ]);
-    expect(report.checkpointMigrations).toBe(0);
   });
 
   it("an aborted signal stops the run before it connects", async () => {
@@ -228,7 +240,7 @@ describe("migratePostgres (AC5)", () => {
     await expect(
       migrateWith({ url, signal: controller.signal }, migrationsIn(migrationsFolder(LATER))),
     ).rejects.toThrow("stopped after two migrations");
-    expect(await historyOf(url)).toEqual(["1:baseline_0_1_1", "2:second_release"]);
+    expect(await historyOf(url)).toEqual(["1:baseline_0_1_2", "2:second_release"]);
   });
 
   it("a search_path naming no existing schema fails the run, saying so", async () => {

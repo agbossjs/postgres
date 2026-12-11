@@ -13,6 +13,7 @@ import {
   WorkflowFinish,
   WorkflowStart,
   type ToolHandler,
+  AllowAmbientEffects,
 } from "@agboss/core";
 import {
   CircuitBreakerPolicy,
@@ -55,12 +56,18 @@ export class QueuedShipApprovalChannel {
 }
 
 @Tool({
+  timeout: seconds(3600),
+  effect: "at-least-once",
+  reason: "a test fixture: a repeat of its step is harmless",
   name: "ship-tool",
   description: "Ships the job, once an operator approved it",
   approval: ShipToolApproval,
   input: JobDto,
   output: DoneDto,
   deps: [ApplicationContext],
+})
+@AllowAmbientEffects({
+  reason: "test fixture of the process tests: it logs to stdout and reads the test's environment",
 })
 export class ShipTool implements ToolHandler<JobDto, DoneDto> {
   constructor(private readonly applicationContext: ApplicationContext) {}
@@ -83,6 +90,7 @@ const USAGE = { inputTokens: 10, outputTokens: 5, cacheReadTokens: 0, cacheWrite
   description: "A deterministic clerk: ships the job, then answers with what was shipped",
   model: "offline/clerk",
   timeout: seconds(30),
+  maxStreamDuration: minutes(5),
   cost: ModelCost.fromResponse(),
   circuitBreakerPolicy: CircuitBreakerPolicy.fixed({
     failureThreshold: 5,
@@ -139,12 +147,18 @@ export class ApprovalWorkflow {}
 
 /** The same shipping, a second time: its own tool, so its call asks its own approval. */
 @Tool({
+  timeout: seconds(3600),
+  effect: "at-least-once",
+  reason: "a test fixture: a repeat of its step is harmless",
   name: "reship-tool",
   description: "Ships the job once more, once an operator approved it",
   approval: ShipToolApproval,
   input: JobDto,
   output: DoneDto,
   deps: [ApplicationContext],
+})
+@AllowAmbientEffects({
+  reason: "test fixture of the process tests: it logs to stdout and reads the test's environment",
 })
 export class ReshipTool implements ToolHandler<JobDto, DoneDto> {
   constructor(private readonly applicationContext: ApplicationContext) {}

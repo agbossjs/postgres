@@ -96,6 +96,28 @@ export class PauseScans {
   }
 
   /**
+   * The pending pauses whose channel's poll is due at `at` (agbossjs/agboss#1492): scheduled at or
+   * before `at`, unclaimed or with its claim over, open (no deadline, or one after `at`: from its
+   * deadline a pause is the expiry's alone), by `(next_poll_at, tenant, pause)` on the partial index
+   * of the pending polls, past the keyset when given. `LIMIT`, never an offset.
+   */
+  async duePolls(at: Date, limit: number, after?: PauseScanAfter): Promise<readonly PauseRecord[]> {
+    assertInstants("pause scan", { at, after: after?.at });
+    const rows = await rowsOf(
+      this.pool,
+      `SELECT record FROM agboss_pauses WHERE status = 'pending' AND next_poll_at IS NOT NULL
+         AND next_poll_at <= $1::timestamptz
+         AND (poll_claimed_until IS NULL OR poll_claimed_until <= $1::timestamptz)
+         AND (expires_at IS NULL OR expires_at > $1::timestamptz)
+         AND ($3::timestamptz IS NULL OR (next_poll_at, tenant_id COLLATE "C", pause_id COLLATE "C")
+           > ($3::timestamptz, $4::text COLLATE "C", $5::text COLLATE "C"))
+         ORDER BY next_poll_at, tenant_id COLLATE "C", pause_id COLLATE "C" LIMIT $2`,
+      [at, limit, after?.at ?? null, after?.tenantId ?? null, after?.pauseId ?? null],
+    );
+    return rows.map(recordOfRow);
+  }
+
+  /**
    * The replacements of a reassignment still `Pending` and unsent, asked before `cutoff`, by
    * `(askedAt, tenant, pause)` with the keyset (agbossjs/agboss#946), on the partial index of 0035.
    * The index and the compare are on the record's TEXT `askedAt` (`COLLATE "C"`, canonical ISO, so

@@ -215,6 +215,7 @@ describe("the rows a status change writes and reads", () => {
       "ann",
       7,
       AT,
+      ["ann"],
     ]);
     expect(bare?.values).toEqual([
       "acme",
@@ -227,6 +228,7 @@ describe("the rows a status change writes and reads", () => {
       null,
       null,
       AT,
+      [],
     ]);
     expect(insertOf(sent)).toBeDefined();
   });

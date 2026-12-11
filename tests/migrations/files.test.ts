@@ -3,8 +3,8 @@ import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { checksumOf, migrationsIn, newestVersionOf } from "../../src/migrations/files.js";
 import { emptyFolder, migrationsFolder } from "../support/migration-folders.js";
-import { pendingMigrations } from "../../src/migrations/history.js";
-import { PostgresMigrationChangedError } from "../../src/index.js";
+import { assertSameBaseline, pendingMigrations } from "../../src/migrations/history.js";
+import { PostgresMigrationChangedError, PostgresSchemaIncompatibleError } from "../../src/index.js";
 
 describe("the package's migration files", () => {
   it("are read in order from migrations/NNNN_<name>.sql, other files ignored", () => {
@@ -26,7 +26,7 @@ describe("the package's migration files", () => {
     const files = migrationsIn(folder);
 
     expect(files.map((file) => `${String(file.version)}:${file.name}`)).toEqual([
-      "1:baseline_0_1_1",
+      "1:baseline_0_1_2",
     ]);
     expect(newestVersionOf(files)).toBe(1);
     expect(files.every((file) => file.checksum === checksumOf(file.sql))).toBe(true);
@@ -77,5 +77,25 @@ describe("the package's migration files", () => {
     expect(() =>
       pendingMigrations(files, [{ version: 0, name: "before_one", checksum: "x" }]),
     ).toThrow(PostgresMigrationChangedError);
+  });
+
+  it("pending: another release's baseline is no schema of this package (the 0.1.1 database)", () => {
+    const files = migrationsIn();
+    const old = [{ version: 1, name: "baseline_0_1_1", checksum: files[0]?.checksum ?? "" }];
+
+    expect(() => pendingMigrations(files, old)).toThrow(PostgresSchemaIncompatibleError);
+    expect(() => {
+      assertSameBaseline(files, old);
+    }).toThrow(/baseline_0_1_1.*baseline_0_1_2/);
+  });
+
+  it("the baseline of this package, applied or not yet, is accepted", () => {
+    const files = migrationsIn();
+    const own = files.map(({ version, name, checksum }) => ({ version, name, checksum }));
+
+    expect(() => {
+      assertSameBaseline(files, own);
+      assertSameBaseline(files, []);
+    }).not.toThrow();
   });
 });

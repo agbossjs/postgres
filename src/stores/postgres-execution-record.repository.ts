@@ -1,3 +1,8 @@
+import { anonymising, bindingKeyring } from "./actors/actor-members.js";
+import { ANSWERS_ACTORS, TRANSITIONS_ACTORS } from "./actors/anonymise.js";
+import { erasingOn } from "./erasure/erase-by-map.js";
+import type { DataMap } from "@agboss/core";
+import { EXECUTION_RECORD_DATA_MAP } from "./data-maps/record-maps.js";
 import {
   ApplicationContext,
   Clock,
@@ -5,7 +10,8 @@ import {
   ExecutionRecordStatus,
   IdGenerator,
   Injectable,
-  type ConfigSnapshot,
+  type BuildStore,
+  type ErasureReach,
   type NewSummary,
   type NewThread,
   type NewTurn,
@@ -14,7 +20,6 @@ import {
   type ThreadStatusTransition,
   type Turn,
   type TurnOutcome,
-  type VersionScore,
   ExecutionError,
 } from "@agboss/core";
 import {
@@ -25,14 +30,15 @@ import {
   type StatusContext,
 } from "@agboss/core/stores";
 import { PostgresConnection } from "../connection/postgres-connection.js";
+import { postgresBuildStore } from "./builds/postgres-build-store.js";
 import { pauseAnswerOfJson } from "./framework-json.js";
 import { completeRecord } from "./records/record-complete.js";
 import { completeUnlessInterrupted } from "./records/record-interrupt.js";
 import * as memories from "./records/record-memory.js";
 import * as reads from "./records/record-reads.js";
-import * as scores from "./records/record-scores.js";
 import * as writes from "./records/record-writes.js";
-import { deleteIdleThreads } from "./records/record-idle.js";
+import { reachedRuns } from "./records/record-reach.js";
+import { deleteIdleThreads, newIdleCursors } from "./records/record-idle.js";
 import { forgottenStatus, historyOf } from "./status-log.js";
 
 /** How many minted ids a new thread tries before it gives up (agbossjs/agboss#550). */
@@ -47,8 +53,26 @@ const MINTED_THREAD_TRIES = 100;
  * `@Application({ providers })` with `postgresUrl`; subclassed through public tokens only:
  * `deps: [PostgresConnection, Clock, ApplicationContext, IdGenerator]`.
  */
-@Injectable({ deps: [PostgresConnection, Clock, ApplicationContext, IdGenerator] })
+@Injectable({
+  deps: [PostgresConnection, Clock, ApplicationContext, IdGenerator],
+  effect: "writes-db",
+})
 export class PostgresExecutionRecordRepository extends ExecutionRecordRepository {
+  /** What the store keeps of a person (agbossjs/agboss#1470, ADR-0037). */
+  static readonly dataMap: DataMap = EXECUTION_RECORD_DATA_MAP;
+
+  /** Executes the data map's erasure for the scope (agbossjs/agboss#1471, ADR-0037). */
+  readonly eraseData = erasingOn(() => this.connection.pool, EXECUTION_RECORD_DATA_MAP);
+
+  /** The key the write guard works under (agbossjs/agboss#1471). */
+  readonly bindActorKeyring = bindingKeyring(() => this.connection);
+
+  /** Replaces the actor in the pause answers and the thread status history, found by the `actor_ids` index. */
+  readonly anonymiseActor = anonymising(
+    () => this.connection,
+    [ANSWERS_ACTORS, TRANSITIONS_ACTORS],
+  );
+
   constructor(
     private readonly connection: PostgresConnection,
     private readonly clock: Clock,
@@ -56,9 +80,21 @@ export class PostgresExecutionRecordRepository extends ExecutionRecordRepository
     private readonly idGenerator: IdGenerator,
   ) {
     super();
+    this.#builds = postgresBuildStore(() => connection.pool, clock);
   }
+  readonly #builds: BuildStore;
+  /** Where the last look of each workflow's idle sweep stopped (agbossjs/agboss#1303c). */
+  readonly #idleCursors = newIdleCursors();
+
   ping(): Promise<void> {
     return this.connection.ping();
+  }
+
+  /** The runs the scope reaches through the thread and record tables (agbossjs/agboss#1471): trees whose fence row has no keys. */
+  reachOfScope(
+    ...[scope, page]: Parameters<ErasureReach["reachOfScope"]>
+  ): ReturnType<ErasureReach["reachOfScope"]> {
+    return reachedRuns(this.connection.pool, scope, page);
   }
 
   /**
@@ -124,7 +160,7 @@ export class PostgresExecutionRecordRepository extends ExecutionRecordRepository
     return forgottenStatus(this.connection.pool, { tenantId, threadId });
   }
   deleteIdleThreads(cutoffs: ReadonlyMap<string, Date>, isEnded: EndedTree): Promise<number> {
-    return deleteIdleThreads(this.connection.pool, cutoffs, isEnded);
+    return deleteIdleThreads(this.connection.pool, cutoffs, isEnded, this.#idleCursors);
   }
   lastTurns(tenantId: string, threadId: string, limit: number): Promise<Turn[]> {
     return reads.lastRecordsOf(this.connection.pool, tenantId, threadId, limit);
@@ -138,35 +174,9 @@ export class PostgresExecutionRecordRepository extends ExecutionRecordRepository
   findByStatus(query: ExecutionRecordStatusQuery): Promise<Page<Turn>> {
     return reads.statusPageOf(this.connection.pool, query);
   }
-  byVersion(workflow: string, promptVersion: string, limit: number): Promise<Turn[]> {
-    return reads.recordsByVersion(this.connection.pool, workflow, promptVersion, limit);
-  }
-  unscored(workflow: string, promptVersion: string | undefined, limit: number): Promise<Turn[]> {
-    return reads.unscoredRecords(this.connection.pool, workflow, promptVersion, limit);
-  }
-  saveScore(recordId: string, judge: string, score: number): Promise<void> {
-    return scores.saveScore(this.connection.pool, recordId, judge, score, this.clock.now());
-  }
-  meanScore(recordIds: readonly string[]): Promise<number | null> {
-    return scores.meanScoreOf(this.connection.pool, recordIds);
-  }
-  summary(workflow: string): Promise<VersionScore[]> {
-    return scores.versionScoresOf(this.connection.pool, workflow);
-  }
-  rememberConfig(
-    workflow: string,
-    version: string,
-    hash: string,
-    snapshot: string,
-  ): Promise<{ readonly drift: boolean }> {
-    const now = this.clock.now();
-    return scores.rememberConfig(this.connection.pool, workflow, version, hash, snapshot, now);
-  }
-  configSnapshots(workflow: string, version: string): Promise<ConfigSnapshot[]> {
-    return scores.configSnapshotsOf(this.connection.pool, workflow, version);
-  }
-  recentOriginals(workflow: string, limit: number): Promise<Turn[]> {
-    return reads.recentOriginalRecords(this.connection.pool, workflow, limit);
+  /** The snapshot and build store (agbossjs/agboss#1465): ranks, liveness, each execution's build. */
+  get builds(): BuildStore {
+    return this.#builds;
   }
   uncovered(tenantId: string, threadId: string, memory: string): Promise<Turn[]> {
     return memories.uncoveredRecords(this.connection.pool, tenantId, threadId, memory);

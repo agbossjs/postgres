@@ -11,12 +11,13 @@ const FIXTURES: Readonly<Record<string, object>> = {
   PostgresLedgerMarkMissingError: {},
   PostgresLiveLeasesError: { count: 7, holders: ["pod-a", "pod-b"] },
   PostgresMigrationChangedError: { version: 3, migration: "0003_x.sql" },
+  PostgresSchemaIncompatibleError: {
+    found: "0001_baseline_0_1_1",
+    expected: "0001_baseline_0_1_2",
+  },
   PostgresSchemaMissingError: { applied: 1, expected: 4 },
   PostgresSchemaTooNewError: { applied: 5, expected: 4 },
   PostgresSettingsError: { message: "postgresUrl is empty" },
-  PostgresStepIndexError: {
-    report: { schema: "s", applied: [], version: 31, checkpointMigrations: 0 },
-  },
 };
 
 type ErrorClass = abstract new (options: never) => Error;

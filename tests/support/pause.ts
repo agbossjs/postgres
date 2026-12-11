@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { mkdtempSync } from "node:fs";
+import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createServer, Socket } from "node:net";
@@ -59,7 +59,8 @@ export interface PausableServer {
   remove(): Promise<void>;
 }
 
-export function serverOf(name: string, url: string): PausableServer {
+/** `folder`: files of the container's start (mounted into it), removed with the container. */
+export function serverOf(name: string, url: string, folder?: string): PausableServer {
   return {
     url,
     pause: async () => {
@@ -72,6 +73,7 @@ export function serverOf(name: string, url: string): PausableServer {
     remove: async () => {
       // already gone: nothing to remove
       await docker("rm", "-f", name).catch(() => undefined);
+      if (folder !== undefined) rmSync(folder, { recursive: true, force: true });
     },
   };
 }
@@ -147,6 +149,7 @@ export async function startPostgresTls(): Promise<PausableServer> {
   return serverOf(
     name,
     `postgres://postgres:pw@127.0.0.1:${String(port)}/postgres?sslmode=no-verify`,
+    dir,
   );
 }
 

@@ -25,12 +25,10 @@ const leasesOn = (instanceId: string) =>
 
 describe("the marks' statements", () => {
   it("escalate in the SQL: a stop mode and a pause mode never fall back from immediate", () => {
-    expect(STOP).toContain(
-      "stop_mode = CASE WHEN lease.stop_mode = 'immediate' THEN 'immediate'\n      ELSE EXCLUDED.stop_mode END",
-    );
-    expect(STOP).toContain("stop_requested_at = COALESCE(lease.stop_requested_at,");
-    expect(PAUSE).toContain("lease.external_pause_mode = 'immediate' THEN 'immediate'");
-    expect(PAUSE).toContain("GREATEST(COALESCE(lease.fenced_through_token, 0), lease.token)");
+    expect(STOP).toContain("stop_mode = CASE WHEN stop_mode = 'immediate' THEN 'immediate'");
+    expect(STOP).toContain("stop_requested_at = COALESCE(stop_requested_at,");
+    expect(PAUSE).toContain("external_pause_mode = 'immediate'");
+    expect(PAUSE).toContain("GREATEST(COALESCE(fenced_through_token, 0),");
   });
 });
 

@@ -21,7 +21,7 @@ import {
   type OutputOf,
 } from "@agboss/core";
 import { Text } from "@agboss/core/dto";
-import { hours, usd, type Usd } from "@agboss/core/units";
+import { hours, seconds, type Usd, usd } from "@agboss/core/units";
 import { PostgresDriver } from "../../../src/index.js";
 
 /**
@@ -42,6 +42,9 @@ export class StopSummaryDto {
 
 /** The held steps: until the signal aborts they wait. */
 @Action({
+  timeout: seconds(3600),
+  effect: "at-least-once",
+  reason: "a test fixture: a repeat of its step is harmless",
   name: "stop-hold-action",
   description: "Holds its step until the run is stopped",
   input: { item: ItemDto },
@@ -84,6 +87,9 @@ export class StopItemWorkflow {}
 export class StopBatchStart {}
 
 @Action({
+  timeout: seconds(3600),
+  effect: "at-least-once",
+  reason: "a test fixture: a repeat of its step is harmless",
   name: "stop-summary-action",
   description: "Names what was checked",
   input: { results: listOf(ItemDto) },

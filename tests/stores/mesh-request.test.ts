@@ -1,6 +1,8 @@
+import { ErasureInProgressError, ErasureKind } from "@agboss/core";
 import { describe, expect, it } from "vitest";
 import { PostgresMeshRequestRepository } from "../../src/index.js";
 import { testDatabase } from "../support/database.js";
+import { blockedBy } from "../support/erasure-block.js";
 import { connectionTo } from "../support/stores.js";
 import { keyOf, MESH_REQUEST_LEASE_MS, NINE, requestOf } from "./mesh-fixtures.js";
 
@@ -135,5 +137,32 @@ describe("PostgresMeshRequestRepository", () => {
     await expect(down.saveResponse(keyOf("down"), "attempt-1", {})).rejects.toThrow();
     await expect(down.deleteByKey(keyOf("down"), "attempt-1")).rejects.toThrow();
     await expect(down.deleteExpired(new Date(NINE))).rejects.toThrow();
+  });
+});
+
+describe("the erasure of a tenant (agbossjs/agboss#1471)", () => {
+  it("a tenant whose erasure is open saves no request, another tenant's is saved", async () => {
+    const requests = requestsOn();
+    await blockedBy(database.url(), { tenantId: "mesh-blocked" });
+
+    await expect(
+      requests.saveIfAbsent({ ...requestOf("blocked-1"), tenantId: "mesh-blocked" }),
+    ).rejects.toBeInstanceOf(ErasureInProgressError);
+    expect(await requests.saveIfAbsent({ ...requestOf("free-1"), tenantId: "mesh-free" })).toBe(
+      true,
+    );
+  });
+
+  it("eraseData erases the tenant's requests through the store's pool and keeps another's", async () => {
+    const requests = requestsOn();
+    await requests.saveIfAbsent({ ...requestOf("e-1"), tenantId: "mesh-erase" });
+    await requests.saveIfAbsent({ ...requestOf("e-2"), tenantId: "mesh-keep" });
+
+    await requests.eraseData({
+      scope: { kind: ErasureKind.Tenant, tenantId: "mesh-erase" },
+    } as Parameters<typeof requests.eraseData>[0]);
+
+    expect(await requests.findByKey({ ...keyOf("e-1"), tenantId: "mesh-erase" })).toBeUndefined();
+    expect(await requests.findByKey({ ...keyOf("e-2"), tenantId: "mesh-keep" })).toBeDefined();
   });
 });

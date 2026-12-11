@@ -2,7 +2,7 @@ import { SchemaSetup } from "@agboss/core/stores";
 import type pg from "pg";
 import { PostgresSchemaMissingError, PostgresSchemaTooNewError } from "../errors.js";
 import { newestVersionOf, type MigrationFile } from "./files.js";
-import { appliedVersionOf } from "./history.js";
+import { appliedMigrationsOf, appliedVersionOf, assertSameBaseline } from "./history.js";
 import { DEFAULT_LEASE_WAIT, waitForLeasesToLapse, type LeaseWait } from "./live-leases.js";
 import { migrateWith } from "./migrate.js";
 
@@ -30,6 +30,13 @@ export interface SchemaCheck {
 export async function checkSchema(check: SchemaCheck): Promise<void> {
   const expected = newestVersionOf(check.files);
   const applied = await onClientOf(check.pool, (client) => appliedVersionOf(client));
+  // another release's baseline fails before the versions are compared: version 1 of 0.1.1 is no
+  // version 1 of this package (a clean baseline, no migration between releases)
+  if (applied > 0)
+    assertSameBaseline(
+      check.files,
+      await onClientOf(check.pool, (client) => appliedMigrationsOf(client)),
+    );
   if (applied > expected) throw new PostgresSchemaTooNewError({ applied, expected });
   if (applied === expected) return;
   if (check.schemaSetup !== SchemaSetup.MigrateOnStart)
@@ -39,12 +46,7 @@ export async function checkSchema(check: SchemaCheck): Promise<void> {
   // schema the start waits for live leases to lapse and refuses while one is live; the migration
   // checks again under its lock (a lease taken meanwhile fails it too)
   if (applied > 0 && !allowLiveLeases) await leasesLapsed(check);
-  await migrateWith(
-    { url: check.url, schema: check.schema, allowLiveLeases },
-    check.files,
-    // the pod serves while the index builds (agbossjs/agboss#962)
-    true,
-  );
+  await migrateWith({ url: check.url, schema: check.schema, allowLiveLeases }, check.files);
 }
 
 /** `waitForLeasesToLapse` on a connection of the pool. */

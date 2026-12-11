@@ -19,17 +19,22 @@ import { A2ATaskRecord } from '@agboss/core/stores';
 import { A2ATaskRepository } from '@agboss/core/stores';
 import { A2ATaskSave } from '@agboss/core/stores';
 import { A2ATaskStatus } from '@agboss/core/stores';
+import { ActorAnonymisation } from '@agboss/core';
+import { ActorKeyring } from '@agboss/core';
+import { ActorRewriteRecord } from '@agboss/core';
 import { AGBossError } from '@agboss/core';
 import { ApplicationContext } from '@agboss/core';
 import { BaseCheckpointSaver } from '@langchain/langgraph-checkpoint';
 import { BudgetAccount } from '@agboss/core';
 import { BudgetLimit } from '@agboss/core';
 import { BudgetUsage } from '@agboss/core';
+import { BuildStore } from '@agboss/core';
 import { ChannelVersions } from '@langchain/langgraph-checkpoint';
 import { Checkpoint } from '@langchain/langgraph-checkpoint';
 import { CheckpointListOptions } from '@langchain/langgraph-checkpoint';
 import { CheckpointMetadata } from '@langchain/langgraph-checkpoint';
 import { CheckpointTuple } from '@langchain/langgraph-checkpoint';
+import { ChildClaimEligibility } from '@agboss/core';
 import { ChildExecutionEnd } from '@agboss/core';
 import { ChildExecutionQueueCounts } from '@agboss/core';
 import { ChildExecutionQueueRepository } from '@agboss/core';
@@ -38,21 +43,29 @@ import { Clock } from '@agboss/core';
 import { ClusterLeaseMirror } from '@agboss/core/stores';
 import { ClusterLeaseSync } from '@agboss/core/stores';
 import { ClusterLeaseTake } from '@agboss/core/stores';
-import { ConfigSnapshot } from '@agboss/core';
 import { CostCounter } from '@agboss/core';
 import { CostLedgerRepository } from '@agboss/core';
 import { DatabaseDriver } from '@agboss/core/stores';
+import type { DataMap } from '@agboss/core';
 import { DriverTimeouts } from '@agboss/core/stores';
 import { EffectKey } from '@agboss/core/stores';
 import { EndedTree } from '@agboss/core/stores';
 import { EndedTree as EndedTree_2 } from '@agboss/core';
 import type { EnvRef } from '@agboss/core';
+import { ErasureCancelOutcome } from '@agboss/core';
+import { ErasureJob } from '@agboss/core';
+import { ErasureOpen } from '@agboss/core';
+import { ErasureReach } from '@agboss/core';
+import { ErasureScope } from '@agboss/core';
+import { ErasureStatus } from '@agboss/core';
+import { ErasureTarget } from '@agboss/core';
+import { ExecutionAnomalyMark } from '@agboss/core';
 import { ExecutionAuditEventRecord } from '@agboss/core';
 import { ExecutionAuditLogRepository } from '@agboss/core';
-import type { ExecutionHistoryQuery } from '@agboss/core/stores';
+import { ExecutionFeedbackEntry } from '@agboss/core';
 import { ExecutionHistoryRecord } from '@agboss/core';
 import { ExecutionHistoryRepository } from '@agboss/core';
-import { ExecutionIdentity } from '@agboss/core';
+import { ExecutionHistorySearch } from '@agboss/core/stores';
 import { ExecutionLease } from '@agboss/core/stores';
 import { ExecutionLease as ExecutionLease_2 } from '@agboss/core';
 import { ExecutionLeaseRepository } from '@agboss/core/stores';
@@ -65,6 +78,11 @@ import { ExecutionTreeRepository } from '@agboss/core';
 import { ExecutionTreeValue } from '@agboss/core';
 import { FencedEffectRepository } from '@agboss/core';
 import { FencedEffectWork } from '@agboss/core';
+import type { FrameworkHold } from '@agboss/core';
+import type { FrameworkHoldRequest } from '@agboss/core';
+import type { HeldTreePage } from '@agboss/core';
+import type { HeldTreeQuery } from '@agboss/core';
+import { HoldShift } from '@agboss/core/stores';
 import { IdempotencyRunOutcome } from '@agboss/core';
 import { IdGenerator } from '@agboss/core';
 import type { InterruptMode } from '@agboss/core';
@@ -94,7 +112,7 @@ import { OutboundCallRepository } from '@agboss/core/stores';
 import { OutboundCallState } from '@agboss/core/stores';
 import { OutboundCallStatusQuery } from '@agboss/core/stores';
 import { Page } from '@agboss/core/stores';
-import type { PauseAnswer } from '@agboss/core/stores';
+import { PauseAnswer } from '@agboss/core/stores';
 import { PauseAnswerRecord } from '@agboss/core';
 import { PauseCancellation } from '@agboss/core';
 import { PausedExecution } from '@agboss/core';
@@ -108,15 +126,16 @@ import type { PauseNoticeFacts } from '@agboss/core/stores';
 import type { PauseNoticeKind } from '@agboss/core/stores';
 import type { PausePage } from '@agboss/core/stores';
 import type { PauseReassignmentChange } from '@agboss/core/stores';
-import type { PauseRecipients } from '@agboss/core/stores';
+import { PauseRecipients } from '@agboss/core/stores';
 import { PauseRecord } from '@agboss/core';
 import type { PauseRequest } from '@agboss/core';
-import type { PauseScanAfter } from '@agboss/core/stores';
+import { PauseScanAfter } from '@agboss/core/stores';
 import type { PauseSeen } from '@agboss/core/stores';
 import type { PauseTimeoutChange } from '@agboss/core/stores';
 import type { PauseUntakenResolution } from '@agboss/core/stores';
 import { PendingWrite } from '@langchain/langgraph-checkpoint';
 import pg from 'pg';
+import { PollSchedule } from '@agboss/core/stores';
 import type { PoolClient } from 'pg';
 import { QueuedChildExecution } from '@agboss/core';
 import { RateLimitLease } from '@agboss/core';
@@ -124,6 +143,7 @@ import { RateLimitRepository } from '@agboss/core';
 import { ResolvedSettings } from '@agboss/core/stores';
 import type { RunnableConfig } from '@langchain/core/runnables';
 import { SchemaSetup } from '@agboss/core/stores';
+import { ScopedTreePage } from '@agboss/core';
 import type { SecretRef } from '@agboss/core';
 import type { SetAsideMailbox } from '@agboss/core/stores';
 import { StatusContext } from '@agboss/core/stores';
@@ -131,13 +151,13 @@ import type { StopMark } from '@agboss/core';
 import { StoreClock } from '@agboss/core';
 import { StoreDescriptor } from '@agboss/core';
 import { StoreDescriptor as StoreDescriptor_2 } from '@agboss/core/stores';
+import { StoreErasure } from '@agboss/core';
 import { Summary } from '@agboss/core';
-import type { TenantExecutionHistoryQuery } from '@agboss/core/stores';
 import { ThreadStatusTransition } from '@agboss/core';
+import { TreeKeys } from '@agboss/core';
 import type { TreeMarks } from '@agboss/core';
 import { Turn } from '@agboss/core';
 import { TurnOutcome } from '@agboss/core';
-import { VersionScore } from '@agboss/core';
 
 // @public
 export interface AppliedMigrationReport {
@@ -191,9 +211,7 @@ export interface MigratePostgresOptions {
 // @public
 export interface MigrationReport {
     readonly applied: readonly AppliedMigrationReport[];
-    readonly checkpointMigrations: number;
     readonly schema: string;
-    readonly stepIndex?: StepIndexResult;
     readonly version: number;
 }
 
@@ -208,9 +226,11 @@ export class PostgresA2ADirectMessageRepository extends A2ADirectMessageReposito
     constructor(connection: PostgresConnection);
     // (undocumented)
     completeIfInFlight(key: A2ADirectMessageKey, attemptId: string, reply: A2ADirectMessageReply, completedAt: Date): Promise<A2ADirectMessageRecord | undefined>;
+    static readonly dataMap: DataMap;
     deleteExpired(cutoffsByEndpoint: ReadonlyMap<string, Date>, limit: number): Promise<number>;
     // (undocumented)
     deleteIfInFlight(key: A2ADirectMessageKey, attemptId: string): Promise<boolean>;
+    readonly eraseData: (target: ErasureTarget) => Promise<StoreErasure>;
     // (undocumented)
     findAllInFlightByExpiresAtBefore(now: Date, limit: number): Promise<readonly A2ADirectMessageRecord[]>;
     // (undocumented)
@@ -230,7 +250,9 @@ export class PostgresA2ATaskRepository extends A2ATaskRepository {
     constructor(connection: PostgresConnection);
     // (undocumented)
     compareAndSetStatus(key: A2ATaskKey, expectedVersion: number, status: A2ATaskStatus, statusAt: Date): Promise<A2ATaskRecord | undefined>;
+    static readonly dataMap: DataMap;
     deleteExpired(cutoffsByEndpoint: ReadonlyMap<string, Date>): Promise<number>;
+    readonly eraseData: (target: ErasureTarget) => Promise<StoreErasure>;
     // (undocumented)
     findById(key: A2ATaskKey): Promise<A2ATaskRecord | undefined>;
     // (undocumented)
@@ -250,37 +272,43 @@ export class PostgresA2ATaskRepository extends A2ATaskRepository {
 }
 
 // @public
+export class PostgresActors {
+    keyring: ActorKeyring | undefined;
+}
+
+// @public
 export class PostgresCheckpointSaver extends BaseCheckpointSaver {
     constructor(connection: PostgresConnection);
-    deleteThread(rootExecutionId: string): Promise<void>;
-    getNextVersion(current: number | undefined): number;
+    static readonly dataMap: DataMap;
+    deleteThread(rootExecutionId: string, tenantId?: string): Promise<void>;
+    readonly eraseData: (target: ErasureTarget) => Promise<StoreErasure>;
     // (undocumented)
     getTuple(config: RunnableConfig): Promise<CheckpointTuple | undefined>;
     latestByStep(config: RunnableConfig): Promise<CheckpointTuple | undefined>;
     // (undocumented)
     list(config: RunnableConfig, options?: CheckpointListOptions): AsyncGenerator<CheckpointTuple>;
     ping(): Promise<void>;
-    // (undocumented)
     put(config: RunnableConfig, checkpoint: Checkpoint, metadata: CheckpointMetadata, newVersions: ChannelVersions): Promise<RunnableConfig>;
-    // (undocumented)
-    putWrites(config: RunnableConfig, writes: PendingWrite[], taskId: string, taskPath?: string): Promise<void>;
+    putWrites(config: RunnableConfig, writes: PendingWrite[], taskId: string): Promise<void>;
 }
 
 // @public
 export class PostgresChildExecutionQueueRepository extends ChildExecutionQueueRepository {
     constructor(connection: PostgresConnection, clock: Clock, applicationContext: ApplicationContext, logger: Logger);
     // (undocumented)
-    claimFirstByStatusQueuedOrderByDepthDesc(): Promise<QueuedChildExecution | undefined>;
-    claimIsolatedWorkerByTenantIdAndExecutionId(tenantId: string, executionId: string): Promise<QueuedChildExecution | undefined>;
+    claimFirstByStatusQueuedOrderByDepthDesc(eligibility?: ChildClaimEligibility): Promise<QueuedChildExecution | undefined>;
+    claimIsolatedWorkerByTenantIdAndExecutionId(tenantId: string, executionId: string, eligibility?: ChildClaimEligibility): Promise<QueuedChildExecution | undefined>;
     // (undocumented)
     completeByTenantIdAndExecutionId(tenantId: string, executionId: string, end: ChildExecutionEnd): Promise<boolean>;
     // (undocumented)
     countByStatus(): Promise<ChildExecutionQueueCounts>;
+    static readonly dataMap: DataMap;
     // (undocumented)
     deleteAllByTenantIdAndRootExecutionId(tenantId: string, rootExecutionId: string): Promise<void>;
+    readonly eraseData: (target: ErasureTarget) => Promise<StoreErasure>;
     // (undocumented)
     findByTenantIdAndExecutionId(tenantId: string, executionId: string): Promise<QueuedChildExecution | undefined>;
-    findQueuedIsolatedWorkerChildren(limit: number): Promise<readonly QueuedChildExecution[]>;
+    findQueuedIsolatedWorkerChildren(limit: number, eligibility?: ChildClaimEligibility): Promise<readonly QueuedChildExecution[]>;
     // (undocumented)
     ping(): Promise<void>;
     // (undocumented)
@@ -292,6 +320,7 @@ export class PostgresChildExecutionQueueRepository extends ChildExecutionQueueRe
 // @public
 export class PostgresConnection implements OnInit, OnDestroy, OnAbandon {
     constructor(source?: PostgresConnectionSettings | ResolvedSettings);
+    readonly actors: PostgresActors;
     onAbandon(): void;
     onDestroy(): Promise<void>;
     onInit(): Promise<void>;
@@ -316,6 +345,7 @@ export interface PostgresConnectionSettings {
 // @public
 export class PostgresCostLedgerRepository extends CostLedgerRepository {
     constructor(connection: PostgresConnection);
+    static readonly dataMap: DataMap;
     // (undocumented)
     deleteByMadeAtBefore(cutoff: Date): Promise<void>;
     // (undocumented)
@@ -342,9 +372,42 @@ export interface PostgresDriverOptions {
     readonly url: SecretRef;
 }
 
+// @public
+export abstract class PostgresErasureLeases extends PostgresLeaseMarks {
+    // (undocumented)
+    actorRewriteOf(tenantId: string, lookupHashes: readonly string[]): Promise<ActorRewriteRecord | undefined>;
+    // (undocumented)
+    cancelErasure(jobId: string): Promise<ErasureCancelOutcome>;
+    // (undocumented)
+    claimErasure(jobId: string, duration: Milliseconds): Promise<ErasureJob | undefined>;
+    // (undocumented)
+    claimExecutionId(identity: Parameters<PostgresLeaseMarks["claimExecutionId"]>[0]): Promise<boolean>;
+    // (undocumented)
+    erasureJobOf(jobId: string): Promise<ErasureJob | undefined>;
+    // (undocumented)
+    finishErasure(job: ErasureJob, report: string): Promise<boolean>;
+    // (undocumented)
+    markErased(tree: ExecutionTree_2 & Pick<TreeKeys, "ownerId" | "threadId">): Promise<boolean>;
+    // (undocumented)
+    openErasure(request: ErasureOpen): Promise<ErasureJob>;
+    // (undocumented)
+    saveErasureState(job: ErasureJob, next: {
+        readonly status: ErasureStatus;
+        readonly state: string;
+    }, duration: Milliseconds): Promise<boolean>;
+    // (undocumented)
+    treesOfScope(scope: ErasureScope, page: {
+        readonly after?: string | undefined;
+        readonly limit: number;
+    }): Promise<ScopedTreePage>;
+    // (undocumented)
+    unfinishedErasures(limit: number): Promise<readonly ErasureJob[]>;
+}
+
 // @public (undocumented)
 export class PostgresExecutionAuditLogRepository extends ExecutionAuditLogRepository {
     constructor(connection: PostgresConnection);
+    static readonly dataMap: DataMap;
     deleteExpired(cutoff: Date, isEnded: EndedTree_2): Promise<number>;
     // (undocumented)
     findAllByTenantIdAndRootExecutionIdOrderByOccurredAt(tenantId: string, rootExecutionId: string): Promise<readonly ExecutionAuditEventRecord[]>;
@@ -357,30 +420,40 @@ export class PostgresExecutionAuditLogRepository extends ExecutionAuditLogReposi
 // @public
 export class PostgresExecutionHistoryRepository extends ExecutionHistoryRepository {
     constructor(connection: PostgresConnection);
+    readonly anonymiseActor: (request: ActorAnonymisation) => Promise<Readonly<Record<string, number>>>;
+    // (undocumented)
+    appendFeedback(tenantId: string, executionId: string, entry: ExecutionFeedbackEntry): Promise<boolean>;
+    readonly bindActorKeyring: (keyring: ActorKeyring | undefined) => void;
+    // (undocumented)
+    compactPayloadsBefore(cutoff: Date, limit?: number): Promise<number>;
+    static readonly dataMap: DataMap;
     deleteExpired(cutoff: Date): Promise<number>;
     // (undocumented)
+    deleteRunning(tenantId: string, executionId: string): Promise<boolean>;
+    readonly eraseData: (target: ErasureTarget) => Promise<StoreErasure>;
+    // (undocumented)
     findAllByExecutionId(executionId: string): Promise<ExecutionHistoryRecord[]>;
-    // (undocumented)
-    findAllByStartedAtBetween(query: ExecutionHistoryQuery): Promise<Page<ExecutionHistoryRecord>>;
-    // (undocumented)
-    findAllByTenantIdAndStartedAtBetween(query: TenantExecutionHistoryQuery): Promise<Page<ExecutionHistoryRecord>>;
     // (undocumented)
     findAllByTenantIdAndThreadId(tenantId: string, threadId: string): Promise<ExecutionHistoryRecord[]>;
     // (undocumented)
     findByTenantIdAndExecutionId(tenantId: string, executionId: string): Promise<ExecutionHistoryRecord | undefined>;
     // (undocumented)
+    markAnomaly(tenantId: string, executionId: string, mark: ExecutionAnomalyMark): Promise<boolean>;
+    // (undocumented)
     ping(): Promise<void>;
+    // (undocumented)
+    query(search: ExecutionHistorySearch): Promise<Page<ExecutionHistoryRecord>>;
     // (undocumented)
     save(record: ExecutionHistoryRecord): Promise<void>;
 }
 
 // @public
-export class PostgresExecutionLeaseRepository extends PostgresLeaseMarks {
+export class PostgresExecutionLeaseRepository extends PostgresErasureLeases {
     constructor(connection: PostgresConnection, clock: StoreClock, applicationContext: ApplicationContext);
     // (undocumented)
     acquire(tenantId: string, rootExecutionId: string, duration: Milliseconds): Promise<ExecutionLease_2 | undefined>;
-    // (undocumented)
-    claimExecutionId(identity: ExecutionIdentity): Promise<boolean>;
+    static readonly dataMap: DataMap;
+    readonly eraseData: (target: ErasureTarget) => Promise<StoreErasure>;
     // (undocumented)
     ping(): Promise<void>;
     // (undocumented)
@@ -401,25 +474,26 @@ export class PostgresExecutionRecordRepository extends ExecutionRecordRepository
     constructor(connection: PostgresConnection, clock: Clock, applicationContext: ApplicationContext, idGenerator: IdGenerator);
     // (undocumented)
     addSummary(summary: NewSummary): Promise<Summary>;
+    readonly anonymiseActor: (request: ActorAnonymisation) => Promise<Readonly<Record<string, number>>>;
     // (undocumented)
     append(record: NewTurn, context?: StatusContext): Promise<Turn>;
     // (undocumented)
     before(tenantId: string, threadId: string, turnId: string, limit: number): Promise<Turn[]>;
+    readonly bindActorKeyring: (keyring: ActorKeyring | undefined) => void;
+    get builds(): BuildStore;
     // (undocumented)
     byIds(ids: readonly string[]): Promise<Turn[]>;
-    // (undocumented)
-    byVersion(workflow: string, promptVersion: string, limit: number): Promise<Turn[]>;
     // (undocumented)
     complete(id: string, outcome: TurnOutcome, context?: StatusContext): Promise<void>;
     // (undocumented)
     completeIfStatus(id: string, expected: ExecutionRecordStatus, outcome: TurnOutcome, context?: StatusContext): Promise<boolean>;
     // (undocumented)
     completeUnlessInterrupted(id: string, outcome: TurnOutcome, context?: StatusContext): Promise<boolean>;
-    // (undocumented)
-    configSnapshots(workflow: string, version: string): Promise<ConfigSnapshot[]>;
     createThread(thread: NewThread): Promise<string>;
+    static readonly dataMap: DataMap;
     // (undocumented)
     deleteIdleThreads(cutoffs: ReadonlyMap<string, Date>, isEnded: EndedTree): Promise<number>;
+    readonly eraseData: (target: ErasureTarget) => Promise<StoreErasure>;
     // (undocumented)
     findByStatus(query: ExecutionRecordStatusQuery): Promise<Page<Turn>>;
     // (undocumented)
@@ -437,23 +511,12 @@ export class PostgresExecutionRecordRepository extends ExecutionRecordRepository
     // (undocumented)
     markPauseAnswerNotTaken(tenantId: string, rootExecutionId: string, answer: PauseAnswerRecord): Promise<void>;
     // (undocumented)
-    meanScore(recordIds: readonly string[]): Promise<number | null>;
-    // (undocumented)
     ping(): Promise<void>;
-    // (undocumented)
-    recentOriginals(workflow: string, limit: number): Promise<Turn[]>;
-    // (undocumented)
-    rememberConfig(workflow: string, version: string, hash: string, snapshot: string): Promise<{
-        readonly drift: boolean;
-    }>;
+    reachOfScope(...input: Parameters<ErasureReach["reachOfScope"]>): ReturnType<ErasureReach["reachOfScope"]>;
     // (undocumented)
     savePauseAnswer(tenantId: string, rootExecutionId: string, answer: PauseAnswerRecord): Promise<void>;
     // (undocumented)
-    saveScore(recordId: string, judge: string, score: number): Promise<void>;
-    // (undocumented)
     statusHistory(tenantId: string, threadId: string): Promise<readonly ThreadStatusTransition[]>;
-    // (undocumented)
-    summary(workflow: string): Promise<VersionScore[]>;
     // (undocumented)
     summaryCount(tenantId: string, threadId: string, memory: string): Promise<number>;
     // (undocumented)
@@ -465,15 +528,15 @@ export class PostgresExecutionRecordRepository extends ExecutionRecordRepository
     turnNumber(tenantId: string, threadId: string, turnId: string): Promise<number>;
     // (undocumented)
     uncovered(tenantId: string, threadId: string, memory: string): Promise<Turn[]>;
-    // (undocumented)
-    unscored(workflow: string, promptVersion: string | undefined, limit: number): Promise<Turn[]>;
 }
 
 // @public
 export class PostgresExecutionTreeRepository extends ExecutionTreeRepository {
     constructor(connection: PostgresConnection);
+    static readonly dataMap: DataMap;
     // (undocumented)
     deleteAllInTree(tree: ExecutionTree): Promise<void>;
+    readonly eraseData: (target: ErasureTarget) => Promise<StoreErasure>;
     // (undocumented)
     findByIdInTree(tree: ExecutionTree, key: string): Promise<ExecutionTreeValue | undefined>;
     // (undocumented)
@@ -485,7 +548,9 @@ export class PostgresExecutionTreeRepository extends ExecutionTreeRepository {
 // @public
 export class PostgresFencedEffectRepository extends FencedEffectRepository {
     constructor(connection: PostgresConnection, clock: StoreClock);
+    static readonly dataMap: DataMap;
     deleteExpired(now: Date): Promise<number>;
+    readonly eraseData: (target: ErasureTarget) => Promise<StoreErasure>;
     // (undocumented)
     ping(): Promise<void>;
     // (undocumented)
@@ -497,6 +562,8 @@ export class PostgresFencedEffectRepository extends FencedEffectRepository {
 export abstract class PostgresLeaseMarks extends ExecutionLeaseRepository implements ClusterLeaseMirror {
     constructor(connection: PostgresConnection, clock: StoreClock);
     // (undocumented)
+    clearFrameworkHold(tree: ExecutionTree_2, transition?: NewStatusTransition): Promise<void>;
+    // (undocumented)
     protected readonly clock: StoreClock;
     // (undocumented)
     protected readonly connection: PostgresConnection;
@@ -507,11 +574,17 @@ export abstract class PostgresLeaseMarks extends ExecutionLeaseRepository implem
     // (undocumented)
     isCancelRequested(tree: ExecutionTree_2): Promise<boolean>;
     // (undocumented)
+    latchHoldLift(tree: ExecutionTree_2): Promise<FrameworkHold | undefined>;
+    // (undocumented)
+    listFrameworkHolds(query: HeldTreeQuery): Promise<HeldTreePage>;
+    // (undocumented)
     markedOf(tree: ExecutionTree_2): Promise<TreeMarks>;
     // (undocumented)
     mirroredLeaseOf(tree: ExecutionTree_2): Promise<MirroredLease | undefined>;
     // (undocumented)
     pauseOf(tree: ExecutionTree_2): Promise<PauseMarks>;
+    // (undocumented)
+    raiseFrameworkHold(tree: ExecutionTree_2, request: FrameworkHoldRequest, transition?: NewStatusTransition): Promise<FrameworkHold>;
     // (undocumented)
     requestCancel(tree: ExecutionTree_2, transition?: NewStatusTransition): Promise<void>;
     // (undocumented)
@@ -569,9 +642,11 @@ export interface PostgresLiveLeasesErrorOptions {
 // @public
 export class PostgresMeshRequestRepository extends MeshRequestRepository {
     constructor(connection: PostgresConnection);
+    static readonly dataMap: DataMap;
     // (undocumented)
     deleteByKey(key: MeshRequestKey, attemptId: string): Promise<boolean>;
     deleteExpired(now: Date): Promise<number>;
+    readonly eraseData: (target: ErasureTarget) => Promise<StoreErasure>;
     // (undocumented)
     findByKey(key: MeshRequestKey): Promise<MeshRequestRecord | undefined>;
     // (undocumented)
@@ -602,7 +677,9 @@ export class PostgresMigrationChangedError extends AGBossError {
 // @public
 export class PostgresOutboundCallRepository extends OutboundCallRepository {
     constructor(connection: PostgresConnection, clock: StoreClock);
+    static readonly dataMap: DataMap;
     deleteExpired(now: Date): Promise<number>;
+    readonly eraseData: (target: ErasureTarget) => Promise<StoreErasure>;
     // (undocumented)
     findAllByTenantIdAndRootExecutionId(tenantId: string, rootExecutionId: string): Promise<readonly OutboundCallRecord[]>;
     findAllByTenantIdAndStatus(query: OutboundCallStatusQuery): Promise<Page<OutboundCallRecord>>;
@@ -624,21 +701,29 @@ export class PostgresOutboundCallRepository extends OutboundCallRepository {
 }
 
 // @public
-export class PostgresPausedExecutionRepository extends PostgresPauseQueryRepository {
+export class PostgresPausedExecutionRepository extends PostgresPausePollRepository {
+    readonly anonymiseActor: (request: ActorAnonymisation) => Promise<Readonly<Record<string, number>>>;
+    readonly bindActorKeyring: (keyring: ActorKeyring | undefined) => void;
     // (undocumented)
     cancelByTenantIdAndPauseId(tenantId: string, pauseId: string, resolution: PauseCancellation, at: Date, recipients: PauseRecipients): Promise<PauseRecord | undefined>;
     // (undocumented)
     changeTimeoutByTenantIdAndPauseId(tenantId: string, pauseId: string, change: PauseTimeoutChange, at: Date, recipients: PauseRecipients): Promise<PauseRecord | undefined>;
     // (undocumented)
     closeUntakenByTenantIdAndPauseId(tenantId: string, pauseId: string, resolution: PauseUntakenResolution, at: Date, recipients: PauseRecipients): Promise<PauseRecord | undefined>;
+    static readonly dataMap: DataMap;
     // (undocumented)
     decideByTenantIdAndPauseId(tenantId: string, pauseId: string, answer: PauseAnswer, at: Date, seen: PauseSeen): Promise<boolean>;
+    readonly eraseData: (target: ErasureTarget) => Promise<StoreErasure>;
     // (undocumented)
     expireByTenantIdAndPauseId(tenantId: string, pauseId: string, expiry: PauseExpiry, at: Date, recipients: PauseRecipients): Promise<PauseRecord | undefined>;
     // (undocumented)
-    markSentByTenantIdAndPauseId(tenantId: string, pauseId: string, recipients: PauseRecipients, externalRef?: string): Promise<boolean>;
+    markSentByTenantIdAndPauseId(tenantId: string, pauseId: string, recipients: PauseRecipients, externalRef?: string, nextPollAt?: Date): Promise<boolean>;
     // (undocumented)
     noticeOnceByTenantIdAndPauseId(tenantId: string, pauseId: string, kind: PauseNoticeKind, facts: PauseNoticeFacts, at: Date, recipients: PauseRecipients): Promise<boolean>;
+    readonly openPausesOf: (tenantId: string, actorId: string) => Promise<readonly {
+        readonly pauseId: string;
+        readonly isSoleAssignee: boolean;
+    }[]>;
     // (undocumented)
     reassignByTenantIdAndPauseId(tenantId: string, pauseId: string, replacement: PauseReassignmentChange, at: Date, recipients: PauseRecipients): Promise<PauseRecord | undefined>;
     // (undocumented)
@@ -671,6 +756,21 @@ export abstract class PostgresPausedRunRepository extends PausedExecutionReposit
     ping(): Promise<void>;
     // (undocumented)
     save(paused: PausedExecution): Promise<void>;
+}
+
+// @public
+export abstract class PostgresPausePollRepository extends PostgresPauseQueryRepository {
+    // (undocumented)
+    claimPoll(tenantId: string, pauseId: string, now: Date, claimUntil: Date, claimToken: string): Promise<PauseRecord | undefined>;
+    // (undocumented)
+    findDuePolls(at: Date, limit: number, after?: PauseScanAfter): Promise<readonly PauseRecord[]>;
+    // (undocumented)
+    releasePoll(tenantId: string, pauseId: string, claimToken: string): Promise<boolean>;
+    // (undocumented)
+    reschedulePoll(tenantId: string, pauseId: string, claimToken: string, schedule: PollSchedule): Promise<boolean>;
+    // (undocumented)
+    resolveOnPollByTenantIdAndPauseId(tenantId: string, pauseId: string, answer: PauseAnswer, at: Date, recipients: PauseRecipients, claimToken: string): Promise<PauseRecord | undefined>;
+    shiftForHoldByTenantIdAndPauseId(tenantId: string, pauseId: string, shift: HoldShift): Promise<PauseRecord | undefined>;
 }
 
 // @public
@@ -716,6 +816,7 @@ export class PostgresRateLimitRepository extends RateLimitRepository {
     addToWindow(key: string, amount: number, window: Milliseconds, limit?: number): Promise<number | undefined>;
     // (undocumented)
     clearWindow(key: string): Promise<void>;
+    static readonly dataMap: DataMap;
     // (undocumented)
     pausedUntil(key: string): Promise<Date | undefined>;
     // (undocumented)
@@ -726,6 +827,23 @@ export class PostgresRateLimitRepository extends RateLimitRepository {
     release(rateLimitLease: RateLimitLease): Promise<void>;
     // (undocumented)
     renew(rateLimitLease: RateLimitLease, lease: Milliseconds): Promise<boolean>;
+}
+
+// @public
+export class PostgresSchemaIncompatibleError extends AGBossError {
+    constructor(versions: {
+        readonly found: string;
+        readonly expected: string;
+        readonly cause?: unknown;
+    });
+    // (undocumented)
+    static readonly code: "postgres.schema-incompatible";
+    // (undocumented)
+    readonly code: typeof PostgresSchemaIncompatibleError.code;
+    readonly expected: string;
+    readonly found: string;
+    // (undocumented)
+    name: string;
 }
 
 // @public
@@ -778,27 +896,6 @@ export interface PostgresSettingsErrorOptions {
 }
 
 // @public
-export class PostgresStepIndexError extends AGBossError {
-    constructor(options: PostgresStepIndexErrorOptions);
-    // (undocumented)
-    static readonly code: "postgres.step-index-failed";
-    // (undocumented)
-    readonly code: typeof PostgresStepIndexError.code;
-    readonly invalidIndexLeft: boolean;
-    // (undocumented)
-    name: string;
-    readonly report: MigrationReport;
-}
-
-// @public
-export interface PostgresStepIndexErrorOptions {
-    // (undocumented)
-    readonly cause: unknown;
-    readonly invalidIndexLeft?: boolean;
-    readonly report: MigrationReport;
-}
-
-// @public
 export function requirePostgresTransaction(): PoolClient;
 
 export { SchemaSetup }
@@ -809,9 +906,6 @@ export interface SchemaVersions {
     readonly cause?: unknown;
     readonly expected: number;
 }
-
-// @public
-export type StepIndexResult = "built" | "present" | "skipped";
 
 // Warnings were encountered during analysis:
 //
@@ -825,6 +919,9 @@ export type StepIndexResult = "built" | "present" | "skipped";
 // src/errors.ts - (ae-undocumented) Missing documentation for "name".
 // src/errors.ts - (ae-undocumented) Missing documentation for "applied".
 // src/errors.ts - (ae-undocumented) Missing documentation for "expected".
+// src/errors.ts - (ae-undocumented) Missing documentation for "code".
+// src/errors.ts - (ae-undocumented) Missing documentation for "code".
+// src/errors.ts - (ae-undocumented) Missing documentation for "name".
 // src/errors.ts - (ae-undocumented) Missing documentation for "version".
 // src/errors.ts - (ae-undocumented) Missing documentation for "cause".
 // src/errors.ts - (ae-undocumented) Missing documentation for "code".
@@ -839,10 +936,6 @@ export type StepIndexResult = "built" | "present" | "skipped";
 // src/errors.ts - (ae-undocumented) Missing documentation for "count".
 // src/errors.ts - (ae-undocumented) Missing documentation for "holders".
 // src/errors.ts - (ae-undocumented) Missing documentation for "message".
-// src/errors.ts - (ae-undocumented) Missing documentation for "cause".
-// src/errors.ts - (ae-undocumented) Missing documentation for "code".
-// src/errors.ts - (ae-undocumented) Missing documentation for "code".
-// src/errors.ts - (ae-undocumented) Missing documentation for "name".
 // src/errors.ts - (ae-undocumented) Missing documentation for "cause".
 // src/errors.ts - (ae-undocumented) Missing documentation for "code".
 // src/errors.ts - (ae-undocumented) Missing documentation for "code".
@@ -872,8 +965,6 @@ export type StepIndexResult = "built" | "present" | "skipped";
 // src/stores/postgres-a2a-task.repository.ts - (ae-undocumented) Missing documentation for "list".
 // src/stores/postgres-checkpoint-saver.ts - (ae-undocumented) Missing documentation for "getTuple".
 // src/stores/postgres-checkpoint-saver.ts - (ae-undocumented) Missing documentation for "list".
-// src/stores/postgres-checkpoint-saver.ts - (ae-undocumented) Missing documentation for "put".
-// src/stores/postgres-checkpoint-saver.ts - (ae-undocumented) Missing documentation for "putWrites".
 // src/stores/postgres-child-execution-queue.repository.ts - (ae-undocumented) Missing documentation for "ping".
 // src/stores/postgres-child-execution-queue.repository.ts - (ae-undocumented) Missing documentation for "saveIfAbsent".
 // src/stores/postgres-child-execution-queue.repository.ts - (ae-undocumented) Missing documentation for "findByTenantIdAndExecutionId".
@@ -887,19 +978,32 @@ export type StepIndexResult = "built" | "present" | "skipped";
 // src/stores/postgres-cost-ledger.repository.ts - (ae-undocumented) Missing documentation for "deleteByMadeAtBefore".
 // src/stores/postgres-cost-ledger.repository.ts - (ae-undocumented) Missing documentation for "findLimitByAccount".
 // src/stores/postgres-cost-ledger.repository.ts - (ae-undocumented) Missing documentation for "saveLimit".
+// src/stores/postgres-erasure-leases.repository.ts - (ae-undocumented) Missing documentation for "claimExecutionId".
+// src/stores/postgres-erasure-leases.repository.ts - (ae-undocumented) Missing documentation for "openErasure".
+// src/stores/postgres-erasure-leases.repository.ts - (ae-undocumented) Missing documentation for "actorRewriteOf".
+// src/stores/postgres-erasure-leases.repository.ts - (ae-undocumented) Missing documentation for "erasureJobOf".
+// src/stores/postgres-erasure-leases.repository.ts - (ae-undocumented) Missing documentation for "unfinishedErasures".
+// src/stores/postgres-erasure-leases.repository.ts - (ae-undocumented) Missing documentation for "claimErasure".
+// src/stores/postgres-erasure-leases.repository.ts - (ae-undocumented) Missing documentation for "saveErasureState".
+// src/stores/postgres-erasure-leases.repository.ts - (ae-undocumented) Missing documentation for "finishErasure".
+// src/stores/postgres-erasure-leases.repository.ts - (ae-undocumented) Missing documentation for "cancelErasure".
+// src/stores/postgres-erasure-leases.repository.ts - (ae-undocumented) Missing documentation for "treesOfScope".
+// src/stores/postgres-erasure-leases.repository.ts - (ae-undocumented) Missing documentation for "markErased".
 // src/stores/postgres-execution-audit-log.repository.ts - (ae-undocumented) Missing documentation for "PostgresExecutionAuditLogRepository".
 // src/stores/postgres-execution-audit-log.repository.ts - (ae-undocumented) Missing documentation for "ping".
 // src/stores/postgres-execution-audit-log.repository.ts - (ae-undocumented) Missing documentation for "save".
 // src/stores/postgres-execution-audit-log.repository.ts - (ae-undocumented) Missing documentation for "findAllByTenantIdAndRootExecutionIdOrderByOccurredAt".
 // src/stores/postgres-execution-history.repository.ts - (ae-undocumented) Missing documentation for "ping".
 // src/stores/postgres-execution-history.repository.ts - (ae-undocumented) Missing documentation for "save".
+// src/stores/postgres-execution-history.repository.ts - (ae-undocumented) Missing documentation for "appendFeedback".
+// src/stores/postgres-execution-history.repository.ts - (ae-undocumented) Missing documentation for "markAnomaly".
+// src/stores/postgres-execution-history.repository.ts - (ae-undocumented) Missing documentation for "compactPayloadsBefore".
+// src/stores/postgres-execution-history.repository.ts - (ae-undocumented) Missing documentation for "deleteRunning".
 // src/stores/postgres-execution-history.repository.ts - (ae-undocumented) Missing documentation for "findByTenantIdAndExecutionId".
 // src/stores/postgres-execution-history.repository.ts - (ae-undocumented) Missing documentation for "findAllByExecutionId".
 // src/stores/postgres-execution-history.repository.ts - (ae-undocumented) Missing documentation for "findAllByTenantIdAndThreadId".
-// src/stores/postgres-execution-history.repository.ts - (ae-undocumented) Missing documentation for "findAllByTenantIdAndStartedAtBetween".
-// src/stores/postgres-execution-history.repository.ts - (ae-undocumented) Missing documentation for "findAllByStartedAtBetween".
+// src/stores/postgres-execution-history.repository.ts - (ae-undocumented) Missing documentation for "query".
 // src/stores/postgres-execution-lease.repository.ts - (ae-undocumented) Missing documentation for "ping".
-// src/stores/postgres-execution-lease.repository.ts - (ae-undocumented) Missing documentation for "claimExecutionId".
 // src/stores/postgres-execution-lease.repository.ts - (ae-undocumented) Missing documentation for "acquire".
 // src/stores/postgres-execution-lease.repository.ts - (ae-undocumented) Missing documentation for "renew".
 // src/stores/postgres-execution-lease.repository.ts - (ae-undocumented) Missing documentation for "release".
@@ -920,14 +1024,6 @@ export type StepIndexResult = "built" | "present" | "skipped";
 // src/stores/postgres-execution-record.repository.ts - (ae-undocumented) Missing documentation for "findByTenantIdAndRunId".
 // src/stores/postgres-execution-record.repository.ts - (ae-undocumented) Missing documentation for "byIds".
 // src/stores/postgres-execution-record.repository.ts - (ae-undocumented) Missing documentation for "findByStatus".
-// src/stores/postgres-execution-record.repository.ts - (ae-undocumented) Missing documentation for "byVersion".
-// src/stores/postgres-execution-record.repository.ts - (ae-undocumented) Missing documentation for "unscored".
-// src/stores/postgres-execution-record.repository.ts - (ae-undocumented) Missing documentation for "saveScore".
-// src/stores/postgres-execution-record.repository.ts - (ae-undocumented) Missing documentation for "meanScore".
-// src/stores/postgres-execution-record.repository.ts - (ae-undocumented) Missing documentation for "summary".
-// src/stores/postgres-execution-record.repository.ts - (ae-undocumented) Missing documentation for "rememberConfig".
-// src/stores/postgres-execution-record.repository.ts - (ae-undocumented) Missing documentation for "configSnapshots".
-// src/stores/postgres-execution-record.repository.ts - (ae-undocumented) Missing documentation for "recentOriginals".
 // src/stores/postgres-execution-record.repository.ts - (ae-undocumented) Missing documentation for "uncovered".
 // src/stores/postgres-execution-record.repository.ts - (ae-undocumented) Missing documentation for "before".
 // src/stores/postgres-execution-record.repository.ts - (ae-undocumented) Missing documentation for "turnNumber".
@@ -957,6 +1053,10 @@ export type StepIndexResult = "built" | "present" | "skipped";
 // src/stores/postgres-lease-marks.repository.ts - (ae-undocumented) Missing documentation for "requestPause".
 // src/stores/postgres-lease-marks.repository.ts - (ae-undocumented) Missing documentation for "unpause".
 // src/stores/postgres-lease-marks.repository.ts - (ae-undocumented) Missing documentation for "pauseOf".
+// src/stores/postgres-lease-marks.repository.ts - (ae-undocumented) Missing documentation for "raiseFrameworkHold".
+// src/stores/postgres-lease-marks.repository.ts - (ae-undocumented) Missing documentation for "latchHoldLift".
+// src/stores/postgres-lease-marks.repository.ts - (ae-undocumented) Missing documentation for "clearFrameworkHold".
+// src/stores/postgres-lease-marks.repository.ts - (ae-undocumented) Missing documentation for "listFrameworkHolds".
 // src/stores/postgres-mesh-request.repository.ts - (ae-undocumented) Missing documentation for "ping".
 // src/stores/postgres-mesh-request.repository.ts - (ae-undocumented) Missing documentation for "saveIfAbsent".
 // src/stores/postgres-mesh-request.repository.ts - (ae-undocumented) Missing documentation for "findByKey".
@@ -971,6 +1071,11 @@ export type StepIndexResult = "built" | "present" | "skipped";
 // src/stores/postgres-outbound-call.repository.ts - (ae-undocumented) Missing documentation for "markFailed".
 // src/stores/postgres-outbound-call.repository.ts - (ae-undocumented) Missing documentation for "findAllByTenantIdAndRootExecutionId".
 // src/stores/postgres-outbound-call.repository.ts - (ae-undocumented) Missing documentation for "leaseStateOf".
+// src/stores/postgres-pause-polls.repository.ts - (ae-undocumented) Missing documentation for "findDuePolls".
+// src/stores/postgres-pause-polls.repository.ts - (ae-undocumented) Missing documentation for "claimPoll".
+// src/stores/postgres-pause-polls.repository.ts - (ae-undocumented) Missing documentation for "reschedulePoll".
+// src/stores/postgres-pause-polls.repository.ts - (ae-undocumented) Missing documentation for "releasePoll".
+// src/stores/postgres-pause-polls.repository.ts - (ae-undocumented) Missing documentation for "resolveOnPollByTenantIdAndPauseId".
 // src/stores/postgres-pause-queries.repository.ts - (ae-undocumented) Missing documentation for "findPendingByExpiresAtBefore".
 // src/stores/postgres-pause-queries.repository.ts - (ae-undocumented) Missing documentation for "findPendingByRemindAtBefore".
 // src/stores/postgres-pause-queries.repository.ts - (ae-undocumented) Missing documentation for "findOpenAfter".

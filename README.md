@@ -23,8 +23,7 @@ Each of these is proven by two real `node` processes on one database (see [Tests
 npm install @agboss/postgres
 ```
 
-Peer dependency: `@agboss/core` `^0.1.1` (released together). Dependencies: `pg`,
-`@langchain/langgraph-checkpoint-postgres`, `zod`.
+Peer dependency: `@agboss/core` `^0.1.1` (released together). Dependencies: `pg`, `zod`.
 
 ## 1. Name the database
 
@@ -70,7 +69,7 @@ The stores of the driver:
 | `PostgresExecutionTreeRepository`       | `ExecutionTreeRepository`       | `agboss_execution_tree_keys`                                                                         |
 | `PostgresPausedExecutionRepository`     | `PausedExecutionRepository`     | `agboss_paused_executions`, `agboss_pauses`, `agboss_pause_notices` (pause deadlines and notices)    |
 | `PostgresChildExecutionQueueRepository` | `ChildExecutionQueueRepository` | `agboss_child_execution_queue`                                                                       |
-| `PostgresCheckpointSaver`               | LangGraph `BaseCheckpointSaver` | `checkpoints`, `checkpoint_blobs`, `checkpoint_writes`                                               |
+| `PostgresCheckpointSaver`               | LangGraph `BaseCheckpointSaver` | `agboss_checkpoints`, `agboss_checkpoint_writes`                                                     |
 | `PostgresFencedEffectRepository`        | `FencedEffectRepository`        | `agboss_fenced_effect_marks`, `…_results`, `…_business_results`                                      |
 | `PostgresOutboundCallRepository`        | `OutboundCallRepository`        | `agboss_outbound_calls` (and the leases' `superseded`, `0014`)                                       |
 | `PostgresExecutionAuditLogRepository`   | `ExecutionAuditLogRepository`   | `agboss_execution_lease_events`                                                                      |
@@ -310,8 +309,7 @@ part outside it. A session idle inside the transaction is ended earlier, by
 (`options: -c search_path="<schema>"`), so two applications share one database without seeing each
 other's rows; migrate it with `--schema <name>` (it is created when missing). The name is a plain
 lowercase identifier — `a-z`, `0-9`, `_`, at most 63 characters — anything else is refused with
-`PostgresSettingsError` before any SQL (LangGraph's checkpoint saver writes it into its SQL
-unquoted). Unset, the tables go to the first existing schema of the URL's `search_path`
+`PostgresSettingsError` before any SQL. Unset, the tables go to the first existing schema of the URL's `search_path`
 (`DEFAULT_SCHEMA`, `public`, by default).
 
 Each instance holds one more connection than its pool (agbossjs/agboss#777): the child queue's
@@ -337,8 +335,8 @@ session-mode pool for the wake-ups.
 
 ## 3. Migrations
 
-The schema is created by versioned SQL files (`migrations/NNNN_<name>.sql`, shipped in the package)
-and LangGraph's own checkpoint tables (`PostgresSaver.setup()`), never implicitly. Run them in one
+The schema is created by versioned SQL files (`migrations/NNNN_<name>.sql`, shipped in the package) —
+the checkpoint tables are among them, the saver is direct SQL —, never implicitly. Run them in one
 of two ways.
 
 **A command** — after the old version has stopped and before the new version of the application starts (see below):
@@ -348,71 +346,16 @@ npx agboss-postgres migrate --schema desk   # the database: POSTGRES_URL from th
 ```
 
 ```text
-applied 0001_baseline_0_1_1 (public)
-applied 6 LangGraph checkpoint migration(s)
+applied 0001_baseline_0_1_2 (public)
 ```
 
-After LangGraph's tables, every run builds one index of its own on `checkpoints`
-(`checkpoints_latest_by_step`, agbossjs/agboss#962: a thread's newest checkpoint by step, which a
-thread whose host clock stepped back reads on every continuation). It is `CREATE INDEX
-CONCURRENTLY`: a populated table keeps taking checkpoint writes while it builds (1 000 000 rows: a
-1.5 s build, no write held longer than 90 ms). It is a step of its own after the migrations, on a
-session of its own outside any transaction, behind a session-level `pg_try_advisory_lock` that never
-waits: a run that does not get it (another is building) skips the step and goes on, and one that
-finds the index does nothing. A start that migrates (`SchemaSetup.MigrateOnStart`) does not wait
-for the build — the pod serves while it runs; `agboss-postgres migrate` and `migratePostgres` return
-when it is done. Nothing depends on the index: `latestByStep` answers the same without it, only
-slower, so a failed or skipped build costs a slower read until the next run. A build that crashed
-leaves an INVALID index (`\d desk.checkpoints` shows it): the next run that holds the lock drops it
-(`DROP INDEX CONCURRENTLY`) and builds it again. `CONCURRENTLY` waits for the transactions open in
-the database when it starts (an application's long transaction delays the build, never the writes).
-
-The command's last line says what the index step did: `built index checkpoints_latest_by_step (public)`,
-`index checkpoints_latest_by_step (public) is ready` (found valid) or, when another run holds the
-build's lock, `skipped index checkpoints_latest_by_step (public): another run holds its build lock; run
-migrate again when it ends` (`migratePostgres` returns the same as `MigrationReport.stepIndex`). A
-second run prints `nothing to apply: public is at migration 1` and the ready line.
+A second run prints `nothing to apply: public is at migration 1`. The index behind `latestByStep`
+(`agboss_checkpoints_latest_by_step`: a thread's newest checkpoint by step) is created with the table, by the
+baseline migration.
 
 Exit codes: `0` done, `1` the run failed (the reason on stderr, any password in it masked), `2` a
-usage error. Exit `1` has two readings, and the output tells them apart.
-
-**The migration failed.** stderr is `agboss-postgres: the migration failed — <reason>`. The run
-stopped before the index step and the schema is not fully migrated. Fix the cause and run again.
-
-**The migrations are applied, only the index step failed.** stdout has the `applied …` lines (or
-`nothing to apply …`) and no index line; stderr is one line:
-
-```text
-index checkpoints_latest_by_step (public) failed: <cause>; the migrations are applied and reads stay correct; the next migrate run rebuilds the index (an INVALID one is dropped first)
-```
-
-The schema is migrated: deploy the application, and run `migrate` again for the index (the build was
-cancelled, or the role does not own `checkpoints`). `latestByStep` answers the same without the index,
-only slower. A shell script tells the two apart by that stderr line: exit `1` with it is "index not
-built", exit `1` with `the migration failed` is "schema not migrated". A script that calls
-`migratePostgres` tells them by the error: a `PostgresStepIndexError` (`code`
-`postgres.step-index-failed`) means the schema is migrated and only the index is not built;
-`error.report` is the `MigrationReport` of what the run committed, and `error.invalidIndexLeft` says
-whether an INVALID index stays behind. Any other error means the migration did not run to its end.
-
-**The drop of an INVALID index waits at most 3 s** (agbossjs/agboss#1116). `DROP INDEX CONCURRENTLY`
-waits for every transaction that holds a lock on `checkpoints`, an idle one included, so both the drop
-at the start of a run and the drop after a failed build give up after 3 s (`lock_timeout`). The run then
-exits `1` with the index line ending in the INVALID-stays variant, and `invalidIndexLeft` is `true`:
-
-```text
-index checkpoints_latest_by_step (public) failed: canceling statement due to lock timeout; the migrations are applied and reads stay correct; an INVALID index checkpoints_latest_by_step stays: the next migrate run drops and rebuilds it
-```
-
-A transaction left idle on `checkpoints` (a client that ran `SELECT 1 FROM checkpoints` and neither
-committed nor rolled back, or an idle writer) makes every following run fail this way until it ends.
-When the drop keeps timing out, find the transaction, end it (or fix the client) and run `migrate`
-again: it drops the leftover and builds the index.
-
-```sql
-SELECT pid, state, xact_start, query FROM pg_stat_activity WHERE state LIKE 'idle in transaction%';
-SELECT pg_terminate_backend(<pid>);
-```
+usage error. A failed run (`agboss-postgres: the migration failed — <reason>`) leaves the schema not fully
+migrated: fix the cause and run again.
 
 The command reads `POSTGRES_URL`; `--url <url>` overrides it, but puts the URL — its password included — in the
 process list and the shell history, so prefer the variable; `DATABASE_URL` (the name before agbossjs/agboss#891) is still read when
@@ -614,6 +557,27 @@ the way out — U+0000 → U+E000 `0`, U+E000 → U+E000 U+E000 (`src/stores/nul
 changes, so `jsonb`'s operators keep working. Columns that keep JSON as `text` (a paused run, the
 pause log, the child queue, fenced-effect results) hold `\u0000` as an escape already. Checkpoints
 are LangGraph's `bytea` blobs.
+
+## Erasure and what the server keeps (agbossjs/agboss#1471, storage scrubbing)
+
+`app.eraseData` and `agboss erase` delete or rewrite the rows of every store here, in the database's own
+transactions. The core asks a store to scrub its file at the end of an erasure only when the store has
+a `scrubStorage()` (SQLite uses it to truncate its write-ahead log). The PostgreSQL stores have none,
+on purpose: the write-ahead log, the table files and the TOAST tables belong to the server, and no client
+connection can truncate them. So a report of `completed` says the rows are gone and no query can read them;
+it does not say the server has overwritten the bytes. The policy the operator owns:
+
+- **Dead row versions.** A `DELETE` or an `UPDATE` leaves the old version in the table until vacuum
+  removes it, and the freed space keeps its bytes until it is reused. Keep autovacuum on (the default) and
+  do not exclude the `agboss_*` tables from it. After an erasure that must leave no readable bytes in the
+  files, run `VACUUM (ANALYZE)` on the tables, or `VACUUM FULL` for a table you accept to lock while it
+  is rewritten. Include the TOAST tables: they follow their table.
+- **Write-ahead log, replicas and backups.** The log is recycled by the server's own checkpoints; archived
+  segments, physical replicas, base backups and logical dumps hold what was there when they were taken. An
+  erasure does not reach them. Rotate backups on the retention your data protection promise states, and
+  say that retention in the same promise.
+- **Not erased by `eraseData` at all.** Anything outside the `agboss_*` tables (your own tables, a log
+  shipper, a trace backend) is not in the data map.
 
 ## Semantics per operation
 

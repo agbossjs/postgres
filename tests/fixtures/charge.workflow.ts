@@ -13,6 +13,8 @@ import {
   type ActionHandler,
   type InputOf,
   type OutputOf,
+  AllowAmbientEffects,
+  AllowInProcessState,
 } from "@agboss/core";
 import { hours, seconds } from "@agboss/core/units";
 import { PostgresConnection } from "../../src/index.js";
@@ -87,11 +89,20 @@ async function charged(
 }
 
 @Action({
+  timeout: seconds(3600),
+  effect: "at-least-once",
+  reason: "a test fixture: a repeat of its step is harmless",
   name: "charge-action",
   description: "Charges the job's order, keyed by the step",
   input: { job: JobDto },
   output: DoneDto,
   deps: [ApplicationContext, ExecutionContext, Idempotency, PostgresConnection],
+})
+@AllowAmbientEffects({
+  reason: "test fixture of the process tests: it logs to stdout and reads the test's environment",
+})
+@AllowInProcessState({
+  reason: "test fixture of the process tests: the gate a test opens is per process",
 })
 export class ChargeAction implements ActionHandler<ChargeAction> {
   constructor(
@@ -107,11 +118,20 @@ export class ChargeAction implements ActionHandler<ChargeAction> {
 }
 
 @Action({
+  timeout: seconds(3600),
+  effect: "at-least-once",
+  reason: "a test fixture: a repeat of its step is harmless",
   name: "order-charge-action",
   description: "Charges the job's order, keyed by the order",
   input: { job: JobDto },
   output: DoneDto,
   deps: [ApplicationContext, ExecutionContext, Idempotency, PostgresConnection],
+})
+@AllowAmbientEffects({
+  reason: "test fixture of the process tests: it logs to stdout and reads the test's environment",
+})
+@AllowInProcessState({
+  reason: "test fixture of the process tests: the gate a test opens is per process",
 })
 export class OrderChargeAction implements ActionHandler<OrderChargeAction> {
   constructor(

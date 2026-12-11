@@ -1,15 +1,14 @@
 import { emptyCheckpoint, type CheckpointMetadata } from "@langchain/langgraph-checkpoint";
 import { describe, expect, it, vi } from "vitest";
-import { PostgresSaver } from "@langchain/langgraph-checkpoint-postgres";
 import { PostgresCheckpointSaver } from "../../src/index.js";
-import { STEP_INDEX_NAME } from "../../src/migrations/checkpoint-step-index.js";
+import { GET_LATEST_BY_STEP } from "../../src/stores/checkpoints/checkpoint-rows.js";
 import { onSchema, testDatabase } from "../support/database.js";
 import { connectionTo } from "../support/stores.js";
 
 /**
  * agbossjs/agboss#962: `latestByStep` — the newest checkpoint of a thread's namespace by
  * `(step, id)` — is two statements and no list, on 10 000 checkpoints; the index it walks is made
- * by the migration on a populated table, and its answer is the scan's.
+ * by the baseline migration, the step is stored in the row `put` writes, and its answer is the scan's.
  */
 const database = testDatabase();
 const at = (thread: string, namespace = "") => ({
@@ -39,13 +38,16 @@ const put = (
     { marker: version },
   );
 
-/** `count` checkpoints of `thread`, step = position, in one INSERT. */
+/** `count` checkpoints of `thread`, step = position, in one INSERT: the bytes are the JSON the saver's serde reads. */
 const populate = (url: string, thread: string, count: number) =>
   onSchema(
     url,
-    `INSERT INTO checkpoints (thread_id, checkpoint_ns, checkpoint_id, checkpoint, metadata)
-     SELECT $1, '', 'id-' || lpad(n::text, 6, '0'), jsonb_build_object('v', 4, 'id', 'id-' || lpad(n::text, 6, '0')),
-            jsonb_build_object('source', 'loop', 'step', n, 'parents', '{}'::jsonb)
+    `INSERT INTO agboss_checkpoints (tenant_id, root_execution_id, thread_id, checkpoint_ns, checkpoint_id,
+       checkpoint_type, checkpoint, metadata_type, metadata, step)
+     SELECT 'default', $1, $1, '', 'id-' || lpad(n::text, 6, '0'), 'json',
+            convert_to(jsonb_build_object('v', 4, 'id', 'id-' || lpad(n::text, 6, '0'), 'ts', '2026-01-01T00:00:00.000Z',
+              'channel_values', '{}'::jsonb, 'channel_versions', '{}'::jsonb, 'versions_seen', '{}'::jsonb)::text, 'UTF8'),
+            'json', convert_to(jsonb_build_object('source', 'loop', 'step', n, 'parents', '{}'::jsonb)::text, 'UTF8'), n
        FROM generate_series(0, $2::int - 1) AS n`,
     [thread, count],
   );
@@ -72,9 +74,9 @@ async function scanned(saver: PostgresCheckpointSaver, place: ReturnType<typeof 
 describe("agbossjs/agboss#962: PostgresCheckpointSaver.latestByStep", () => {
   it("AC1: 10 000 checkpoints — two statements, the first an index walk with no sort and no scan", async () => {
     await populate(database.url(), "busy", 10_000);
+    await onSchema(database.url(), "ANALYZE agboss_checkpoints");
     const connection = connectionTo(database.url());
     const saver = new PostgresCheckpointSaver(connection);
-    await saver.getTuple(at("busy")); // the saver's own setup, once
     const query = vi.spyOn(connection.pool, "query");
 
     const latest = await saver.latestByStep(at("busy"));
@@ -82,15 +84,14 @@ describe("agbossjs/agboss#962: PostgresCheckpointSaver.latestByStep", () => {
     expect(latest?.config.configurable?.checkpoint_id).toBe("id-009999");
     const statements = query.mock.calls.map(([text]) => (typeof text === "string" ? text : ""));
     expect(statements).toHaveLength(2);
-    expect(statements[0]).toMatch(/LIMIT 1/);
+    expect(statements[0]).toBe(GET_LATEST_BY_STEP);
     const { rows } = await onSchema(
       database.url(),
-      `EXPLAIN SELECT checkpoint_id FROM checkpoints WHERE thread_id = 'busy' AND checkpoint_ns = ''
-       ORDER BY (CASE WHEN jsonb_typeof(metadata->'step') = 'number' THEN (metadata->>'step')::numeric ELSE -2 END) DESC,
-                checkpoint_id COLLATE "C" DESC LIMIT 1`,
+      `EXPLAIN SELECT checkpoint_id FROM agboss_checkpoints WHERE tenant_id = 'default' AND thread_id = 'busy' AND checkpoint_ns = ''
+       ORDER BY step DESC, checkpoint_id DESC LIMIT 1`,
     );
     const plan = rows.map((row: Record<string, string>) => row["QUERY PLAN"]).join("\n");
-    expect(plan).toContain(STEP_INDEX_NAME);
+    expect(plan).toContain("agboss_checkpoints_latest_by_step");
     expect(plan).not.toMatch(/Sort|Seq Scan/);
   });
 
@@ -171,17 +172,6 @@ describe("agbossjs/postgres#129: latestByStep reads only a config that names a t
       await saver.latestByStep({ configurable: { thread_id: "5", checkpoint_ns: 7 } }),
     ).toBeUndefined();
     expect(query).not.toHaveBeenCalled();
-  });
-
-  it("reads no checkpoint of a thread that has none", async () => {
-    const connection = connectionTo(database.url());
-    const saver = new PostgresCheckpointSaver(connection);
-    await saver.getTuple(at("nobody")); // the saver's own setup, once
-    const read = vi.spyOn(PostgresSaver.prototype, "getTuple");
-
-    expect(await saver.latestByStep(at("nobody"))).toBeUndefined();
-
-    expect(read).not.toHaveBeenCalled();
   });
 
   it("ping asks the connection, and fails as it fails", async () => {

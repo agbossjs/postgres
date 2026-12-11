@@ -14,8 +14,10 @@ import {
   type ActionHandler,
   type InputOf,
   type OutputOf,
+  AllowAmbientEffects,
+  AllowInProcessState,
 } from "@agboss/core";
-import { usd } from "@agboss/core/units";
+import { seconds, usd } from "@agboss/core/units";
 import { DoneDto, JobDto, SummaryDto } from "./dto.js";
 import { atGate, emit } from "./process-log.js";
 
@@ -29,11 +31,20 @@ import { atGate, emit } from "./process-log.js";
  */
 
 @Action({
+  timeout: seconds(3600),
+  effect: "at-least-once",
+  reason: "a test fixture: a repeat of its step is harmless",
   name: "pay-first-action",
   description: "Pays $0.60 for the job, then waits at its process's gate",
   input: { job: JobDto },
   output: JobDto,
   deps: [ApplicationContext, ExecutionContext, SpendRecorder],
+})
+@AllowAmbientEffects({
+  reason: "test fixture of the process tests: it logs to stdout and reads the test's environment",
+})
+@AllowInProcessState({
+  reason: "test fixture of the process tests: the gate a test opens is per process",
 })
 export class PayFirstAction implements ActionHandler<PayFirstAction> {
   constructor(
@@ -64,11 +75,17 @@ function paidStep(
 }
 
 @Action({
+  timeout: seconds(3600),
+  effect: "at-least-once",
+  reason: "a test fixture: a repeat of its step is harmless",
   name: "pay-second-action",
   description: "Pays $0.30 for the job",
   input: { job: JobDto },
   output: JobDto,
   deps: [ApplicationContext, SpendRecorder],
+})
+@AllowAmbientEffects({
+  reason: "test fixture of the process tests: it logs to stdout and reads the test's environment",
 })
 export class PaySecondAction implements ActionHandler<PaySecondAction> {
   constructor(
@@ -82,11 +99,17 @@ export class PaySecondAction implements ActionHandler<PaySecondAction> {
 }
 
 @Action({
+  timeout: seconds(3600),
+  effect: "at-least-once",
+  reason: "a test fixture: a repeat of its step is harmless",
   name: "pay-third-action",
   description: "Pays $0.30 for the job",
   input: { job: JobDto },
   output: JobDto,
   deps: [ApplicationContext, SpendRecorder],
+})
+@AllowAmbientEffects({
+  reason: "test fixture of the process tests: it logs to stdout and reads the test's environment",
 })
 export class PayThirdAction implements ActionHandler<PayThirdAction> {
   constructor(
@@ -100,6 +123,9 @@ export class PayThirdAction implements ActionHandler<PayThirdAction> {
 }
 
 @Action({
+  timeout: seconds(3600),
+  effect: "at-least-once",
+  reason: "a test fixture: a repeat of its step is harmless",
   name: "pay-done-action",
   description: "The job is paid",
   input: { job: JobDto },
@@ -140,6 +166,9 @@ export class PayItemWorkflow {}
 export class PayItemsWorkflowStart {}
 
 @Action({
+  timeout: seconds(3600),
+  effect: "at-least-once",
+  reason: "a test fixture: a repeat of its step is harmless",
   name: "pay-items-summary-action",
   description: "Sums the jobs paid up",
   input: { results: listOf(DoneDto) },

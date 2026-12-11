@@ -49,18 +49,18 @@ describe("a change is a transaction, whoever hears of it", () => {
 });
 
 describe("the statements of findOrCreateByStepKey and of ping", () => {
-  it("a new pause is one insert; a pause of the step already there is an insert, then a read", async () => {
+  it("a new pause is one transaction on a lent connection (the write guard, then the insert), the pool asked nothing; a pause of the step already there adds one read of the pool", async () => {
     const { store, poolStatements } = instrumented();
 
     await store.findOrCreateByStepKey(pauseOf("fresh"));
-    expect(poolStatements()).toBe(1);
+    expect(poolStatements()).toBe(0);
     const again = await store.findOrCreateByStepKey({
       ...pauseOf("other"),
       stepKey: "run-1:fresh",
     });
 
     expect(again.pauseId).toBe("fresh");
-    expect(poolStatements()).toBe(3);
+    expect(poolStatements()).toBe(1);
   });
 
   it("ping asks the connection, which asks the database", async () => {

@@ -1,7 +1,7 @@
-import type { ExecutionTree, ExecutionTreeValue } from "@agboss/core";
+import { ErasureKind, type ExecutionTree, type ExecutionTreeValue } from "@agboss/core";
 import { describe, expect, it, vi } from "vitest";
 import { PostgresExecutionTreeRepository } from "../../src/index.js";
-import { testDatabase } from "../support/database.js";
+import { onSchema, testDatabase } from "../support/database.js";
 import { connectionTo } from "../support/stores.js";
 
 /**
@@ -154,5 +154,35 @@ describe("agbossjs/postgres#133: the execution tree store's ping", () => {
     await new PostgresExecutionTreeRepository(connection).ping();
 
     expect(ping).toHaveBeenCalledOnce();
+  });
+});
+
+describe("the members and refusals of the execution tree store (agbossjs/agboss#1471)", () => {
+  it("an erased tree refuses a key, naming the write", async () => {
+    const trees = treesOn();
+    const tree: ExecutionTree = { tenantId: "erased-t", rootExecutionId: "erased-root" };
+    expect(await trees.saveIfAbsentInTree(tree, "first", { a: 1 })).toBe(true);
+    await onSchema(
+      database.url(),
+      "UPDATE agboss_tree_fences SET erased_at = now() WHERE tenant_id = 'erased-t' AND root_execution_id = 'erased-root'",
+    );
+
+    await expect(trees.saveIfAbsentInTree(tree, "second", { a: 2 })).rejects.toThrow(/saveInTree/u);
+  });
+
+  it("eraseData erases the tenant's keys through the store's pool and keeps another's", async () => {
+    const trees = treesOn();
+    await trees.saveIfAbsentInTree({ tenantId: "t-erase", rootExecutionId: "r" }, "k", 1);
+    await trees.saveIfAbsentInTree({ tenantId: "t-keep", rootExecutionId: "r" }, "k", 1);
+
+    await trees.eraseData({
+      scope: { kind: ErasureKind.Tenant, tenantId: "t-erase" },
+    } as Parameters<typeof trees.eraseData>[0]);
+
+    const left = await onSchema(
+      database.url(),
+      "SELECT tenant_id FROM agboss_execution_tree_keys WHERE tenant_id IN ('t-erase', 't-keep')",
+    );
+    expect(left.rows).toEqual([{ tenant_id: "t-keep" }]);
   });
 });

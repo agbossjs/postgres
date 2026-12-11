@@ -1,3 +1,5 @@
+import type { DataMap } from "@agboss/core";
+import { COST_LEDGER_DATA_MAP } from "./data-maps/service-maps.js";
 import { inLongTransaction } from "../connection/transaction.js";
 import {
   BudgetScope,
@@ -164,8 +166,11 @@ const scopeOf = (account: BudgetAccount): string => z.enum(BudgetScope).parse(ac
  * period is the core's (the `Clock`'s UTC day, week or month), passed as text. Every statement runs
  * alone at `READ COMMITTED`. Listed in `@Application({ providers })` with `postgresUrl`.
  */
-@Injectable({ deps: [PostgresConnection] })
+@Injectable({ deps: [PostgresConnection], effect: "writes-db" })
 export class PostgresCostLedgerRepository extends CostLedgerRepository {
+  /** What the store keeps of a person (agbossjs/agboss#1470, ADR-0037). */
+  static readonly dataMap: DataMap = COST_LEDGER_DATA_MAP;
+
   constructor(private readonly connection: PostgresConnection) {
     super();
   }

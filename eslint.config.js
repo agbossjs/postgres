@@ -36,6 +36,8 @@ export default tseslint.config(
       // a Stryker sandbox (a copy of the package) left behind by an interrupted mutation run
       ".stryker-tmp*",
       "reports",
+      // other lanes' git worktrees of this repository, kept inside it: never linted by this checkout
+      "worktrees.noindex",
     ],
   },
   js.configs.recommended,

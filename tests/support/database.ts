@@ -92,7 +92,7 @@ export async function onSchema(
 }
 
 /**
- * Every table of the migrations and LangGraph's checkpoints, emptied: a contract case's `reset`.
+ * Every table of the migrations, the checkpoints among them, emptied: a contract case's `reset`.
  * By `DELETE`, a table that references another first (agbossjs/agboss#760): the explorer resets
  * before every schedule it replays, and a `TRUNCATE` per table — new files for each, 330 ms a reset
  * on a loaded machine — took most of a 15-minute search; the tables hold a few rows, a `DELETE` of
@@ -107,7 +107,7 @@ export const truncateAll = (url: string): Promise<pg.QueryResult> =>
          WITH RECURSIVE tables AS (
            SELECT c.oid FROM pg_class c
            WHERE c.relnamespace = current_schema()::regnamespace AND c.relkind IN ('r', 'p')
-             AND c.relname NOT IN ('agboss_schema_migrations', 'checkpoint_migrations')
+             AND c.relname <> 'agboss_schema_migrations'
          ), refs AS (
            SELECT conrelid AS child, confrelid AS parent FROM pg_constraint
            WHERE contype = 'f' AND connamespace = current_schema()::regnamespace

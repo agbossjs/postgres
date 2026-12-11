@@ -11,6 +11,7 @@ import { dropClient } from "./drop-client.js";
 export function trackedClientOf(
   clients: Set<() => void>,
   Base: typeof pg.Client = pg.Client,
+  actors?: object,
 ): typeof pg.Client {
   class TrackedClient extends Base {
     constructor(config?: string | pg.ClientConfig) {
@@ -32,6 +33,8 @@ export function trackedClientOf(
           return made;
         },
       });
+      // the actor machinery of the connection (agbossjs/agboss#1471): a transaction's client reaches it by `client.actors`
+      if (actors !== undefined) Reflect.set(this, "actors", actors);
       // a client checked out of the pool has no listener of the pool's: the drop's own error
       // ("Connection terminated unexpectedly") must not be the process's
       this.on("error", () => undefined);

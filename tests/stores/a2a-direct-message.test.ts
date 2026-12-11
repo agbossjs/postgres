@@ -1,3 +1,4 @@
+import { ErasureInProgressError, ErasureKind } from "@agboss/core";
 import { usd } from "@agboss/core/units";
 import {
   A2ADirectMessageSaveStatus,
@@ -11,6 +12,7 @@ import { z } from "zod";
 import { PostgresA2ADirectMessageRepository, PostgresA2ATaskRepository } from "../../src/index.js";
 import { savedDirectOnce } from "../../src/stores/a2a-direct-messages/a2a-direct-message-statements.js";
 import { onSchema, testDatabase, truncateAll } from "../support/database.js";
+import { blockedBy } from "../support/erasure-block.js";
 import { connectionTo } from "../support/stores.js";
 
 /**
@@ -193,5 +195,46 @@ describe("agbossjs/agboss#860: the direct messages on PostgreSQL", () => {
     await expect(messages.findByKey({ ...KEY, messageId: "m-3" })).rejects.toThrow(
       /its state and its reply disagree/,
     );
+  });
+});
+
+describe("the erasure of a scope (agbossjs/agboss#1471)", () => {
+  it("a message is refused for the tenant's, the owner's and the thread's open erasure, and for no other key", async () => {
+    const direct = new PostgresA2ADirectMessageRepository(connectionTo(database.url()));
+    await blockedBy(database.url(), { tenantId: "er-direct", ownerId: "blocked-owner" });
+    await blockedBy(database.url(), { tenantId: "er-direct", threadId: "blocked-ctx" });
+    const of = (extra: Partial<NewA2ADirectMessage>) =>
+      newMessage({ tenantId: "er-direct", ...extra });
+
+    await expect(direct.saveIfAbsent(of({ ownerId: "blocked-owner" }))).rejects.toBeInstanceOf(
+      ErasureInProgressError,
+    );
+    await expect(direct.saveIfAbsent(of({ contextId: "blocked-ctx" }))).rejects.toBeInstanceOf(
+      ErasureInProgressError,
+    );
+    expect(
+      (await direct.saveIfAbsent(of({ messageId: "free", ownerId: "other", contextId: "other" })))
+        .status,
+    ).toBe(A2ADirectMessageSaveStatus.Saved);
+    await blockedBy(database.url(), { tenantId: "er-direct" });
+    await expect(direct.saveIfAbsent(of({ messageId: "any" }))).rejects.toBeInstanceOf(
+      ErasureInProgressError,
+    );
+  });
+
+  it("eraseData erases the tenant's messages through the store's pool and keeps another's", async () => {
+    const direct = new PostgresA2ADirectMessageRepository(connectionTo(database.url()));
+    await direct.saveIfAbsent(newMessage({ tenantId: "dm-erase", messageId: "e" }));
+    await direct.saveIfAbsent(newMessage({ tenantId: "dm-keep", messageId: "k" }));
+
+    await direct.eraseData({
+      scope: { kind: ErasureKind.Tenant, tenantId: "dm-erase" },
+    } as Parameters<typeof direct.eraseData>[0]);
+
+    const left = await onSchema(
+      database.url(),
+      "SELECT tenant_id FROM agboss_a2a_direct_messages WHERE tenant_id IN ('dm-erase', 'dm-keep')",
+    );
+    expect(left.rows).toEqual([{ tenant_id: "dm-keep" }]);
   });
 });

@@ -1,6 +1,6 @@
 {
   "name": "@agboss/postgres",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "description": "PostgreSQL stores for AGBoss HarnessDSL: its guarantees under failure hold across application instances on one database — leases with fencing, fenced effects, shared budgets, the child queue, pauses, checkpoints and the audit log.",
   "type": "module",
   "license": "Apache-2.0",
@@ -81,12 +81,11 @@
     "test:mutation": "stryker run"
   },
   "peerDependencies": {
-    "@agboss/core": "^0.1.1",
+    "@agboss/core": "0.1.2",
     "@langchain/core": "^1.1.44",
     "@langchain/langgraph-checkpoint": "^1.2.0"
   },
   "dependencies": {
-    "@langchain/langgraph-checkpoint-postgres": "^1.1.2",
     "pg": "^8.16.0",
     "zod": "^4.6.7"
   },

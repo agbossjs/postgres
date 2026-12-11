@@ -134,9 +134,8 @@ export interface PostgresConnectionSettings {
 
 /**
  * A schema name the stores accept: a plain lowercase identifier of at most 63 bytes (PostgreSQL's
- * limit, beyond which it cuts the name silently). LangGraph's checkpoint saver writes the name into
- * its SQL unquoted, so an unquoted identifier is the only kind every statement reads the same way —
- * a quote, a space or an upper-case letter is refused before any SQL, never run.
+ * limit, beyond which it cuts the name silently). A plain identifier reads the same way in every
+ * statement, quoted or not: a quote, a space or an upper-case letter is refused before any SQL, never run.
  */
 const SCHEMA_NAME = /^[a-z_][a-z0-9_]{0,62}$/u;
 

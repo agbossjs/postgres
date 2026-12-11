@@ -1,3 +1,6 @@
+import { erasingOn } from "./erasure/erase-by-map.js";
+import type { DataMap } from "@agboss/core";
+import { OUTBOUND_CALL_DATA_MAP } from "./data-maps/service-maps.js";
 import { Injectable, StoreClock } from "@agboss/core";
 import {
   OutboundCallRepository,
@@ -19,7 +22,7 @@ import type { PoolClient } from "pg";
 import { PostgresConnection } from "../connection/postgres-connection.js";
 import { changesOf, rowsOf } from "../connection/query.js";
 import { inLongTransaction, inPoolTransaction } from "../connection/transaction.js";
-import { checkCancel } from "./cancel-fence.js";
+import { checkCancel, checkNotErased } from "./cancel-fence.js";
 import { checkFence } from "./fence.js";
 import { storeNowOf } from "./store-time.js";
 import { escapedText } from "./nul-escape.js";
@@ -32,17 +35,12 @@ import {
   type AsRead,
   type Change,
   type ChangeAt,
+  CHANGED_RECORD,
+  SAVE,
+  saveValuesOf,
 } from "./outbound-calls/outbound-call-rows.js";
 import { callsPageOf } from "./outbound-call-pages.js";
 import { assertKeyAtEntry } from "./key-entry.js";
-
-const SAVE = `INSERT INTO agboss_outbound_calls (scope_key, idempotency_key, name, tenant_id,
-    root_execution_id, business_key, status, attempt, attempt_owner, expires_at, record)
-  VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, NULL, $10::jsonb)
-  ON CONFLICT DO NOTHING`;
-
-/** A record's last ending gone (`result`, `failure`, `endedAt`), the change's fields over it. */
-const CHANGED_RECORD = "(record - 'result' - 'failure' - 'endedAt') || $1::jsonb";
 
 /**
  * `OutboundCallRepository` on PostgreSQL (agbossjs/agboss#505, #508): one row per intent in
@@ -58,8 +56,14 @@ const CHANGED_RECORD = "(record - 'result' - 'failure' - 'endedAt') || $1::jsonb
  * lease row and closes an expired one in the same transaction. Listed with
  * `PostgresExecutionLeaseRepository`, whose leases it reads.
  */
-@Injectable({ deps: [PostgresConnection, StoreClock] })
+@Injectable({ deps: [PostgresConnection, StoreClock], effect: "writes-db" })
 export class PostgresOutboundCallRepository extends OutboundCallRepository {
+  /** What the store keeps of a person (agbossjs/agboss#1470, ADR-0037). */
+  static readonly dataMap: DataMap = OUTBOUND_CALL_DATA_MAP;
+
+  /** Executes the data map's erasure for the scope (agbossjs/agboss#1471, ADR-0037). */
+  readonly eraseData = erasingOn(() => this.connection.pool, OUTBOUND_CALL_DATA_MAP);
+
   /** One transactional backend with the other PostgreSQL stores (agbossjs/agboss#526). */
   static override readonly store: StoreDescriptor = { backend: "postgres" };
 
@@ -75,35 +79,26 @@ export class PostgresOutboundCallRepository extends OutboundCallRepository {
   }
 
   findByKey(key: EffectKey): Promise<OutboundCallRecord | undefined> {
-    return this.#fenced(key, false, async (client, now) => {
+    return this.#fenced(key, {}, async (client, now) => {
       const row = await foundRowOf(client, key);
-      // read at the store's time the fence decided by (agbossjs/agboss#658), never stored
       return row === undefined ? undefined : { ...callRecordOf(row), readAt: now.toISOString() };
     });
   }
 
   saveIfAbsent(key: EffectKey, intent: OutboundCallIntent): Promise<boolean> {
     // a new intent is a new send (agbossjs/agboss#909): refused after the tree's cancel
-    return this.#fenced(key, true, async (client, now) => {
-      // its first attempt starts at the store's time (agbossjs/agboss#658: the database's own)
+    return this.#fenced(key, { isSend: true }, async (client, now) => {
       const startedAt = now.toISOString();
       const record = {
         ...pendingOutboundCallOf(key, intent, this.clock.now()),
         attemptStartedAt: startedAt,
         firstAttemptStartedAt: startedAt,
       };
-      const saved = await changesOf(client, SAVE, [
-        key.scopeKey,
-        escapedText(key.idempotencyKey),
-        key.name,
-        key.tenantId,
-        intent.rootExecutionId,
-        key.businessKey === undefined ? null : escapedText(key.businessKey),
-        record.status,
-        record.attempt,
-        escapedText(record.attemptOwner),
-        storedJsonOf(record),
-      ]);
+      const saved = await changesOf(
+        client,
+        SAVE,
+        saveValuesOf(key, record, intent.rootExecutionId),
+      );
       return saved === 1;
     });
   }
@@ -114,13 +109,12 @@ export class PostgresOutboundCallRepository extends OutboundCallRepository {
     claim: OutboundCallClaim,
   ): Promise<boolean> {
     const status = OutboundCallStatus.Pending;
-    // the next attempt starts at the store's time (agbossjs/agboss#658); the first's start is kept
     const claimed = (now: Date): Change => ({
       status,
       ...claim,
       fields: { status, ...claim, attemptStartedAt: now.toISOString() },
     });
-    return this.#moved(key, expected, claimed, true);
+    return this.#moved(key, expected, claimed, { isSend: true });
   }
 
   markCompleted(
@@ -131,11 +125,12 @@ export class PostgresOutboundCallRepository extends OutboundCallRepository {
   ): Promise<boolean> {
     const status = OutboundCallStatus.Completed;
     const endedAt = this.clock.now().toISOString();
-    return this.#moved(key, { status: OutboundCallStatus.Pending, attemptOwner }, () => ({
-      status,
-      expiresAt,
-      fields: { status, result, endedAt },
-    }));
+    return this.#moved(
+      key,
+      { status: OutboundCallStatus.Pending, attemptOwner },
+      () => ({ status, expiresAt, fields: { status, result, endedAt } }),
+      { isPayload: true },
+    );
   }
 
   markFailed(
@@ -147,11 +142,12 @@ export class PostgresOutboundCallRepository extends OutboundCallRepository {
     const status = OutboundCallStatus.Failed;
     const endedAt = this.clock.now().toISOString();
     const { name, code, message } = failure;
-    return this.#moved(key, { status: OutboundCallStatus.Pending, attemptOwner }, () => ({
-      status,
-      expiresAt,
-      fields: { status, failure: { name, code, message }, endedAt },
-    }));
+    return this.#moved(
+      key,
+      { status: OutboundCallStatus.Pending, attemptOwner },
+      () => ({ status, expiresAt, fields: { status, failure: { name, code, message }, endedAt } }),
+      { isPayload: true },
+    );
   }
 
   async findAllByTenantIdAndRootExecutionId(
@@ -196,8 +192,13 @@ export class PostgresOutboundCallRepository extends OutboundCallRepository {
    * decided by — written under the key's lease and token only while the row is still `from`; one
    * statement, `true` when it changed the row.
    */
-  #moved(key: EffectKey, from: AsRead, changeAt: ChangeAt, isSend = false): Promise<boolean> {
-    return this.#fenced(key, isSend, async (client, now) => {
+  #moved(
+    key: EffectKey,
+    from: AsRead,
+    changeAt: ChangeAt,
+    kind: { readonly isSend?: boolean; readonly isPayload?: boolean } = {},
+  ): Promise<boolean> {
+    return this.#fenced(key, kind, async (client, now) => {
       const change = changeAt(now);
       const fields = { ...change.fields, token: key.token, leaseExecutionId: key.leaseExecutionId };
       const [where, values] = whereOf(key, 5);
@@ -207,7 +208,7 @@ export class PostgresOutboundCallRepository extends OutboundCallRepository {
            attempt = COALESCE($3::integer, attempt), attempt_owner = COALESCE($4::text, attempt_owner),
            expires_at = $8::timestamptz
          WHERE ${where} AND status = $9 AND ($10::integer IS NULL OR attempt = $10)
-           AND attempt_owner = $11`,
+           AND attempt_owner = $11 AND NOT erased`,
         [
           storedJsonOf(fields),
           change.status,
@@ -230,14 +231,14 @@ export class PostgresOutboundCallRepository extends OutboundCallRepository {
    */
   async #fenced<TValue>(
     key: EffectKey,
-    isSend: boolean,
+    kind: { readonly isSend?: boolean; readonly isPayload?: boolean },
     work: (client: PoolClient, now: Date) => Promise<TValue>,
   ): Promise<TValue> {
-    // the key's name, business key and fingerprint decision (agbossjs/agboss#508, #538, #825)
     assertKeyAtEntry(key);
     return inPoolTransaction(this.connection.pool, async (client) => {
       const now = await checkFence(client, key, storeNowOf(this.clock));
-      if (isSend) await checkCancel(client, key, storeNowOf(this.clock));
+      if (kind.isSend === true) await checkCancel(client, key);
+      else if (kind.isPayload === true) await checkNotErased(client, key);
       return work(client, now);
     });
   }

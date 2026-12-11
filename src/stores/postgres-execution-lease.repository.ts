@@ -1,8 +1,10 @@
+import { erasingOn } from "./erasure/erase-by-map.js";
+import type { DataMap } from "@agboss/core";
+import { EXECUTION_LEASE_DATA_MAP } from "./data-maps/lease-maps.js";
 import {
   ApplicationContext,
   Injectable,
   StoreClock,
-  type ExecutionIdentity,
   type ExecutionLease,
   type StoreDescriptor,
 } from "@agboss/core";
@@ -11,7 +13,8 @@ import { z } from "zod";
 import { PostgresConnection } from "../connection/postgres-connection.js";
 import { changesOf, firstRowOf, type Parameters } from "../connection/query.js";
 import { inPoolTransaction } from "../connection/transaction.js";
-import { PostgresLeaseMarks } from "./postgres-lease-marks.repository.js";
+import { inheritFence } from "./tree-fence.js";
+import { PostgresErasureLeases } from "./postgres-erasure-leases.repository.js";
 import { remainingSql, storeNow, storeNowOf } from "./store-time.js";
 
 /**
@@ -91,14 +94,12 @@ const YIELD = `UPDATE agboss_execution_leases SET yielded = true
 /**
  * The holder takes its own lease back at the next token (agbossjs/agboss#516), held again — matched
  * as `renew` matches it, so a lease already over or taken over is not reclaimed. Under an
- * `Immediate` external pause the new token inherits the fence in the same statement
- * (`fenced_through_token = GREATEST(itself, token + 1)`, agbossjs/agboss#1341c): the holder's first
+ * `Immediate` external pause or a framework hold (agbossjs/agboss#1458) the new token inherits the fence in the same
+ * transaction (`inheritFence`: `GREATEST(itself, token + 1)` on the tree's fence row, agbossjs/agboss#1341c, #1336): the holder's first
  * write is refused and it parks; under an `AfterStep` pause or after `unpause` the fence stays.
  */
 const RECLAIM = `UPDATE agboss_execution_leases
   SET token = token + 1, yielded = false,
-    fenced_through_token = CASE WHEN is_externally_paused AND external_pause_mode = 'immediate'
-      THEN GREATEST(COALESCE(fenced_through_token, 0), token + 1) ELSE fenced_through_token END,
     expires_at = ${storeNow(6)} + $1::float8 * interval '1 millisecond'
   WHERE tenant_id = $2 AND root_execution_id = $3 AND holder_instance_id = $4
     AND token = $5 AND NOT released AND expires_at > ${storeNow(6)}
@@ -150,21 +151,6 @@ const ReclaimedRow = z.object({
 
 const RenewedRow = z.object({ remaining: z.number() });
 
-/**
- * Keeps a new execution's id (agbossjs/agboss#591): one insert-if-absent on the id's primary key —
- * of concurrent inserts of one id, on any connection, exactly one makes the row (the others wait for
- * it and do nothing); a row is never removed.
- */
-/**
- * The only conflict the insert ignores is the id's own: a violation of another unique key is an
- * error, not an id claimed by no one. A constant of its own, so the mutation shard drops it
- * (agbossjs/agboss#1327).
- */
-const ID_KEY = "(execution_id)";
-
-const SAVE_EXECUTION_ID = `INSERT INTO agboss_execution_ids (execution_id, tenant_id)
-  VALUES ($1, $2) ON CONFLICT ${ID_KEY} DO NOTHING`;
-
 /** A lease's time left as the store answered it (never below 0). */
 const remainingOf = (value: number): Milliseconds => Math.max(0, value) as Milliseconds;
 
@@ -196,8 +182,14 @@ const TakenRow = z
  * the time the lease has left. Listed in `@Application({ providers })` with `PostgresConnection`'s
  * `postgresUrl`; a lost connection rejects the call, and the core's holder hands the tree over.
  */
-@Injectable({ deps: [PostgresConnection, StoreClock, ApplicationContext] })
-export class PostgresExecutionLeaseRepository extends PostgresLeaseMarks {
+@Injectable({ deps: [PostgresConnection, StoreClock, ApplicationContext], effect: "writes-db" })
+export class PostgresExecutionLeaseRepository extends PostgresErasureLeases {
+  /** What the store keeps of a person (agbossjs/agboss#1470, ADR-0037). */
+  static readonly dataMap: DataMap = EXECUTION_LEASE_DATA_MAP;
+
+  /** Executes the data map's erasure for the scope (agbossjs/agboss#1471, ADR-0037). */
+  readonly eraseData = erasingOn(() => this.connection.pool, EXECUTION_LEASE_DATA_MAP);
+
   /** One transactional backend with the other PostgreSQL stores (agbossjs/agboss#526). */
   static override readonly store: StoreDescriptor = { backend: "postgres" };
   constructor(
@@ -210,11 +202,6 @@ export class PostgresExecutionLeaseRepository extends PostgresLeaseMarks {
 
   ping(): Promise<void> {
     return this.connection.ping();
-  }
-
-  async claimExecutionId(identity: ExecutionIdentity): Promise<boolean> {
-    const parameters = [identity.executionId, identity.tenantId];
-    return (await changesOf(this.connection.pool, SAVE_EXECUTION_ID, parameters)) === 1;
   }
 
   async acquire(
@@ -263,10 +250,15 @@ export class PostgresExecutionLeaseRepository extends PostgresLeaseMarks {
   }
 
   async reclaim(held: ExecutionLease, duration: Milliseconds): Promise<ExecutionLease | undefined> {
-    const reclaimed = await this.#locked(held, RECLAIM, [
-      ...[duration, ...heldBy(held)],
-      storeNowOf(this.clock),
-    ]);
+    const parameters = [...[duration, ...heldBy(held)], storeNowOf(this.clock)];
+    // one transaction: the lease row locked and written, then — the lock order of agbossjs/agboss#1336 — the fence row,
+    // so the new token inherits an `Immediate` pause's or a hold's fence before any other transaction sees it
+    const reclaimed = await inPoolTransaction(this.connection.pool, async (client) => {
+      await client.query(LOCK_ROW, [held.tenantId, held.rootExecutionId]);
+      const row = await firstRowOf(client, RECLAIM, parameters);
+      if (row !== undefined) await inheritFence(client, held, ReclaimedRow.parse(row).token);
+      return row;
+    });
     if (reclaimed === undefined) return undefined;
     const { tenantId, rootExecutionId, holderInstanceId } = held;
     const row = ReclaimedRow.parse(reclaimed);

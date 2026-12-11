@@ -13,13 +13,16 @@ import { forgottenStatus } from "../status-log.js";
  * keeps its rows (the check is made again inside the removal, on the locked row).
  */
 
-/** How many threads of one workflow one look removes: the rest go at the next look. */
+/** How many threads of one workflow one look removes, and how many one page reads: the rest go at the next look. */
 const THREADS_PER_LOOK = 100;
+
+/** How many threads one look reads at most, however many it keeps: a look is bounded. */
+const SCANNED_PER_LOOK = 1000;
 
 /** The statuses of a record whose execution may still move: its thread is never removed. */
 const LIVE_STATUSES = ["running", "paused", "queued"];
 
-interface IdleThread {
+export interface IdleThread {
   readonly tenantId: string;
   readonly threadId: string;
 }
@@ -33,20 +36,45 @@ export type IsRunEnded = (tree: {
 const ThreadKey = z.object({ tenant_id: z.string(), id: z.string() });
 const RunRow = z.object({ run_id: z.string() });
 
+/**
+ * Where the last look of a workflow stopped, in the sweep's own order `(last_active_at, tenant_id, id)`: the next look
+ * goes on from there (agbossjs/agboss#1303c, the core's `resumeAt`), so threads a look kept — a paused run, a live
+ * tree — cannot starve the idle ones behind them; the end of the list wraps round.
+ */
+export type IdleCursor = ReadonlyMap<string, IdleThread & { readonly lastActiveAt: Date }>;
+
+/** A thread of the scan: its key and the instant that ordered it. */
+interface ScannedThread extends IdleThread {
+  readonly lastActiveAt: Date;
+}
+
+const ScannedKey = ThreadKey.extend({ last_active_at: z.date() });
+
+/** One page of the threads of a workflow idle past the cutoff, after the cursor, in the sweep's keyset order. */
 async function idleThreadsOf(
   pool: pg.Pool,
-  workflow: string,
-  cutoff: Date,
-): Promise<readonly IdleThread[]> {
+  look: {
+    readonly workflow: string;
+    readonly cutoff: Date;
+    readonly after: ScannedThread | undefined;
+  },
+): Promise<readonly ScannedThread[]> {
+  const { after } = look;
   const rows = await rowsOf(
     pool,
-    `SELECT tenant_id, id FROM agboss_threads WHERE workflow = $1 AND NOT is_swept
-     AND last_active_at < $2 ORDER BY last_active_at LIMIT $3`,
-    [workflow, cutoff, THREADS_PER_LOOK],
+    `SELECT tenant_id, id, last_active_at FROM agboss_threads WHERE workflow = $1 AND NOT is_swept
+       AND last_active_at < $2
+       AND ($4::timestamptz IS NULL OR (last_active_at, tenant_id COLLATE "C", id COLLATE "C")
+         > ($4::timestamptz, $5::text COLLATE "C", $6::text COLLATE "C"))
+     ORDER BY last_active_at, tenant_id COLLATE "C", id COLLATE "C" LIMIT $3`,
+    [
+      ...[look.workflow, look.cutoff, THREADS_PER_LOOK],
+      ...[after?.lastActiveAt ?? null, after?.tenantId ?? null, after?.threadId ?? null],
+    ],
   );
   return rows.map((row) => {
-    const key = ThreadKey.parse(row);
-    return { tenantId: key.tenant_id, threadId: key.id };
+    const key = ScannedKey.parse(row);
+    return { tenantId: key.tenant_id, threadId: key.id, lastActiveAt: key.last_active_at };
   });
 }
 
@@ -68,12 +96,6 @@ async function deleteRowsOf(
 ): Promise<void> {
   const { tenantId, threadId } = thread;
   await forgottenStatus(client, thread);
-  await changesOf(
-    client,
-    `DELETE FROM agboss_execution_scores WHERE record_id IN
-       (SELECT id FROM agboss_execution_records WHERE tenant_id = $1 AND thread_id = $2)`,
-    [tenantId, threadId],
-  );
   await changesOf(
     client,
     "DELETE FROM agboss_pause_answers WHERE tenant_id = $1 AND root_execution_id = ANY($2::text[])",
@@ -144,18 +166,47 @@ async function isThreadEnded(
   return true;
 }
 
+/** The sweep's cursors, one per workflow: kept by the store that owns the sweep, for as long as it lives. */
+export const newIdleCursors = (): Map<string, ScannedThread | undefined> => new Map();
+
+/** One look at one workflow: pages from its cursor until it removed enough or read enough. */
+async function lookAt(
+  pool: pg.Pool,
+  look: { readonly workflow: string; readonly cutoff: Date; readonly isEnded: IsRunEnded },
+  cursors: Map<string, ScannedThread | undefined>,
+): Promise<number> {
+  const { workflow, cutoff, isEnded } = look;
+  let removed = 0;
+  let scanned = 0;
+  let after = cursors.get(workflow);
+  while (removed < THREADS_PER_LOOK && scanned < SCANNED_PER_LOOK) {
+    const page = await idleThreadsOf(pool, { workflow, cutoff, after });
+    for (const thread of page) {
+      const runs = await runsOf(pool, thread);
+      if (!(await isThreadEnded(runs, thread.tenantId, isEnded))) continue;
+      if (await removeThread(pool, thread, { workflow, cutoff, runs })) removed += 1;
+    }
+    scanned += page.length;
+    if (page.length < THREADS_PER_LOOK) {
+      cursors.delete(workflow);
+      return removed;
+    }
+    // a full page is never empty: the thread it ended with is where the next page starts
+    after = page.at(-1);
+    cursors.set(workflow, after);
+  }
+  return removed;
+}
+
 /** The sweep of `@Memory({ ttl })`: how many threads went. */
 export async function deleteIdleThreads(
   pool: pg.Pool,
   cutoffs: ReadonlyMap<string, Date>,
   isEnded: IsRunEnded,
+  cursors: Map<string, ScannedThread | undefined>,
 ): Promise<number> {
   let removed = 0;
   for (const [workflow, cutoff] of cutoffs)
-    for (const thread of await idleThreadsOf(pool, workflow, cutoff)) {
-      const runs = await runsOf(pool, thread);
-      if (!(await isThreadEnded(runs, thread.tenantId, isEnded))) continue;
-      if (await removeThread(pool, thread, { workflow, cutoff, runs })) removed += 1;
-    }
+    removed += await lookAt(pool, { workflow, cutoff, isEnded }, cursors);
   return removed;
 }
