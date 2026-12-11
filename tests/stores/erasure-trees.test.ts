@@ -1,6 +1,8 @@
 import { ErasureKind } from "@agboss/core";
 import { describe, expect, it } from "vitest";
 import { inPoolTransaction } from "../../src/connection/transaction.js";
+import { EXECUTION_LEASE_DATA_MAP } from "../../src/stores/data-maps/lease-maps.js";
+import { erasedByMap } from "../../src/stores/erasure/erase-by-map.js";
 import { markedErased, scopedTrees } from "../../src/stores/erasure/erasure-trees.js";
 import { onSchema, testDatabase } from "../support/database.js";
 import { connectionTo } from "../support/stores.js";
@@ -179,5 +181,70 @@ describe("markedErased", () => {
       thread_id: "t-new",
       external_pause_reason: null,
     });
+  });
+});
+
+describe("an erasure asked again", () => {
+  const pool = () => connectionTo(database.url()).pool;
+  const mark = (tree: Parameters<typeof markedErased>[1]) =>
+    inPoolTransaction(pool(), (client) => markedErased(client, tree));
+  const erase = (tenantId: string) =>
+    erasedByMap(pool(), EXECUTION_LEASE_DATA_MAP, { kind: ErasureKind.Tenant, tenantId });
+  /** Each fence row of the tenant by its root, with the transaction that last wrote it (`xmin`): a rewrite moves it. */
+  const versionsOf = async (tenant: string) =>
+    sql(
+      "SELECT root_execution_id, xmin::text AS version FROM agboss_tree_fences WHERE tenant_id = $1 ORDER BY root_execution_id",
+      [tenant],
+    );
+
+  it("rewrites no fence row it already marked and cleared: neither the mark nor the clear writes a tuple, and the clear counts none", async () => {
+    await fence("ag-1", "r1", { owner: "ann", thread: "t1" });
+    await fence("ag-1", "r2");
+    await sql(
+      "UPDATE agboss_tree_fences SET external_pause_reason = 'a secret' WHERE tenant_id = 'ag-1'",
+    );
+    const trees = [
+      { tenantId: "ag-1", rootExecutionId: "r1", ownerId: "ann", threadId: "t1" },
+      { tenantId: "ag-1", rootExecutionId: "r2" },
+    ];
+    for (const tree of trees) await mark(tree);
+    expect((await erase("ag-1")).cleared).toEqual({ agboss_tree_fences: 0 });
+    await sql(
+      "UPDATE agboss_tree_fences SET external_pause_reason = 'set again' WHERE tenant_id = 'ag-1' AND root_execution_id = 'r2'",
+    );
+    expect((await erase("ag-1")).cleared, "only the row with a reason to clear").toEqual({
+      agboss_tree_fences: 1,
+    });
+    const before = await versionsOf("ag-1");
+
+    for (const tree of trees) expect(await mark(tree)).toBe(false);
+    const again = await erase("ag-1");
+
+    expect(again.cleared).toEqual({ agboss_tree_fences: 0 });
+    expect(await versionsOf("ag-1"), "no fence row was rewritten").toEqual(before);
+  });
+
+  it("still fills a key an erased row lacks and still clears a reason set on it since, each on its own", async () => {
+    await fence("ag-2", "r", { erased: true });
+    const rowOf = async () =>
+      (
+        await sql(
+          "SELECT owner_id, thread_id, external_pause_reason FROM agboss_tree_fences WHERE tenant_id = 'ag-2'",
+        )
+      )[0];
+
+    await mark({ tenantId: "ag-2", rootExecutionId: "r", ownerId: "ann" });
+    expect(await rowOf()).toEqual({
+      owner_id: "ann",
+      thread_id: null,
+      external_pause_reason: null,
+    });
+    await mark({ tenantId: "ag-2", rootExecutionId: "r", ownerId: "ann", threadId: "t" });
+    expect(await rowOf()).toEqual({ owner_id: "ann", thread_id: "t", external_pause_reason: null });
+    await sql(
+      "UPDATE agboss_tree_fences SET external_pause_reason = 'late' WHERE tenant_id = 'ag-2'",
+    );
+    await mark({ tenantId: "ag-2", rootExecutionId: "r", ownerId: "ann", threadId: "t" });
+    expect(await rowOf()).toEqual({ owner_id: "ann", thread_id: "t", external_pause_reason: null });
   });
 });
