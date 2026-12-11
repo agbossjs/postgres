@@ -71,6 +71,16 @@ async function readableClaimsOf(
 const SKIP_LOCKED = "SKIP LOCKED";
 const ROW_LOCK = `FOR UPDATE ${SKIP_LOCKED}`;
 
+/**
+ * The rows a statement chose, joined by key. The choice is a `MATERIALIZED` CTE, run once (the child queue's
+ * agbossjs/agboss#720; a CTE with a row lock is never inlined, `MATERIALIZED` says so): as a subquery joined to
+ * the table, a plan made on statistics of a nearly empty table rescanned it once per row — each rescan skipped the
+ * rows the statement had already changed and locked the next — so a claim or a set-aside of `limit` mailboxes took
+ * every due one (tests/stores/pause-claim-plan.test.ts).
+ */
+const OF_CHOSEN = `mailbox.tenant_id = due.tenant_id AND mailbox.pause_id = due.pause_id
+       AND mailbox.recipient = due.recipient`;
+
 /** A mailbox set aside is never set aside again: its first problem stays. */
 const NOT_DEAD = "AND NOT is_dead";
 
@@ -86,13 +96,15 @@ export async function claimDue(
   assertInstants(MAILBOX, { at, until });
   const rows = await rowsOf(
     database,
-    `UPDATE agboss_pause_notices SET claim_token = gen_random_uuid()::text, claimed_until = $1
-     WHERE (tenant_id, pause_id, recipient) IN (
+    `WITH due AS MATERIALIZED (
        SELECT tenant_id, pause_id, recipient FROM agboss_pause_notices
        WHERE NOT is_dead AND ${UNDELIVERED} AND next_attempt_at <= $2
          AND (claimed_until IS NULL OR claimed_until <= $2) AND recipient = ANY($3::text[])
        ORDER BY next_attempt_at LIMIT $4 ${ROW_LOCK})
-     RETURNING *`,
+     UPDATE agboss_pause_notices AS mailbox
+     SET claim_token = gen_random_uuid()::text, claimed_until = $1
+     FROM due WHERE ${OF_CHOSEN}
+     RETURNING mailbox.*`,
     [until, at, [...recipients], limit],
   );
   return (await readableClaimsOf(database, rows)).sort(
@@ -201,13 +213,14 @@ export async function setAsideStale(
   assertInstants(MAILBOX, { before, at });
   const rows = await rowsOf(
     database,
-    `UPDATE agboss_pause_notices SET is_dead = true, problem = $3, claim_token = NULL,
-       claimed_until = NULL
-     WHERE (tenant_id, pause_id, recipient) IN (
+    `WITH stale AS MATERIALIZED (
        SELECT tenant_id, pause_id, recipient FROM agboss_pause_notices
        WHERE head_written_at < $1 AND (claimed_until IS NULL OR claimed_until <= $2) ${NOT_DEAD}
        ORDER BY head_written_at LIMIT $4 ${ROW_LOCK})
-     RETURNING tenant_id, pause_id, recipient, head_written_at`,
+     UPDATE agboss_pause_notices AS mailbox
+     SET is_dead = true, problem = $3, claim_token = NULL, claimed_until = NULL
+     FROM stale AS due WHERE ${OF_CHOSEN}
+     RETURNING mailbox.tenant_id, mailbox.pause_id, mailbox.recipient, mailbox.head_written_at`,
     [before, at, problem, limit],
   );
   return z

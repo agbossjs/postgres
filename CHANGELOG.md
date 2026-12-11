@@ -37,6 +37,13 @@ this repository's.
 
 ### Fixed
 
+- **A claim of pause notices takes at most `limit` mailboxes** (agbossjs/agboss#720): `claimNoticesDue` and
+  `setAsideStaleNoticesBefore` chose their mailboxes with a `LIMIT … FOR UPDATE SKIP LOCKED` subquery joined to
+  the table. On statistics taken while the table held about one row, PostgreSQL planned it as a nested loop that
+  rescanned the subquery once per row; each rescan skipped the rows the statement had already changed and took
+  the next, so one claim took every due mailbox (another instance got none until the claim lapsed) and one
+  set-aside set aside every stale one. The choice is now a `MATERIALIZED` CTE, run once, as the child queue's
+  claim has been since agbossjs/agboss#720. No migration.
 - **Concurrent checkpoint writes of one super-step no longer deadlock** (agbossjs/agboss#1321): after
   each `putWrites`, `PostgresCheckpointSaver` stored the tree's root on every pending write of the
   checkpoint, every task's rows, in whatever order its plan read them. A root that joins many
