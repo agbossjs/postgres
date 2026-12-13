@@ -1,5 +1,6 @@
 import { SchemaSetup } from "@agboss/core/stores";
-import { afterEach, describe, expect, it } from "vitest";
+import pg from "pg";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { PostgresConnection } from "../../src/index.js";
 import {
   migratePostgresRag,
@@ -116,6 +117,30 @@ describe("migratePostgresRag", () => {
     ]);
     expect(rows).toEqual([{ made: true }]);
     await onSchema(database.url(), `DROP SCHEMA ${schema} CASCADE`);
+  });
+});
+
+describe("migratePostgresRag's own pool", () => {
+  it("an idle connection of the run that drops is no crash: the run goes on", async () => {
+    const query: unknown = Reflect.get(pg.Pool.prototype, "query");
+    if (typeof query !== "function") throw new Error("pg.Pool has no query");
+    let dropped = false;
+    const spy = vi.spyOn(pg.Pool.prototype, "query").mockImplementation(function dropOnce(
+      this: pg.Pool,
+      ...args: unknown[]
+    ): never {
+      if (!dropped) {
+        dropped = true;
+        this.emit("error", new Error("an idle connection dropped"));
+      }
+      return Reflect.apply(query, this, args) as never;
+    });
+    try {
+      await migratePostgresRag({ url: database.url(), dimensions: 4, tableName: "rag_dropped" });
+    } finally {
+      spy.mockRestore();
+    }
+    expect(dropped).toBe(true);
   });
 });
 

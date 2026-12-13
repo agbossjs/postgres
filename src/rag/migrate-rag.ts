@@ -1,5 +1,8 @@
-import { PostgresConnection } from "../connection/postgres-connection.js";
-import { quotedIdentifier } from "../connection/settings.js";
+import pg from "pg";
+import { connectTimeoutOf } from "../connection/connect-timeout.js";
+import { checkedSchemaOf } from "../connection/settings.js";
+import { onConnectOf } from "../connection/utc-session.js";
+import { createSchema } from "../migrations/migrate.js";
 import { migratedRagSchema, DEFAULT_RAG_TABLE, DEFAULT_TEXT_SEARCH_CONFIG } from "./rag-schema.js";
 
 /** What `migratePostgresRag` makes: the database, its schema, the table's shape. */
@@ -23,23 +26,24 @@ export interface MigratePostgresRagOptions {
  * store migrations (`migratePostgres`) never touch it.
  */
 export async function migratePostgresRag(options: MigratePostgresRagOptions): Promise<void> {
-  const connection = new PostgresConnection({
-    url: options.url,
-    // Stryker disable next-line ConditionalExpression: equivalent: a `schema` of `undefined` is the settings' unset schema
-    ...(options.schema === undefined ? {} : { schema: options.schema }),
-    poolSize: 1,
+  const schema = checkedSchemaOf(options.schema);
+  // the run's own pool of one, in `schema` (its search_path, set on every connection) when one is given
+  const pool = new pg.Pool({
+    connectionString: options.url,
+    max: 1,
+    connectionTimeoutMillis: connectTimeoutOf(options.url),
+    onConnect: onConnectOf(schema),
   });
+  // an idle connection that drops emits "error", which would throw with no listener: the run's own statement rejects
+  pool.on("error", () => undefined);
   try {
-    if (options.schema !== undefined)
-      await connection.pool.query(
-        `CREATE SCHEMA IF NOT EXISTS ${quotedIdentifier(options.schema)}`,
-      );
-    await migratedRagSchema(connection.pool, {
+    if (schema !== undefined) await createSchema(pool, schema);
+    await migratedRagSchema(pool, {
       tableName: options.tableName ?? DEFAULT_RAG_TABLE,
       dimensions: options.dimensions,
       textSearchConfig: options.textSearchConfig ?? DEFAULT_TEXT_SEARCH_CONFIG,
     });
   } finally {
-    await connection.onDestroy();
+    await pool.end();
   }
 }
