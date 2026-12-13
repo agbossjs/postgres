@@ -42,11 +42,14 @@ const LOCK_FOR_INHERIT = `SELECT 1 FROM agboss_tree_fences WHERE tenant_id = $1 
 
 /**
  * A lease taken back at `token` (`reclaim`, a cluster sync) under an `Immediate` pause or a framework hold inherits the
- * fence, in the lease's own transaction and after its row was written: the fence row is locked first — waiting for a
+ * fence, in the lease's own transaction and after its row was written: the fence row is seeded and locked first — waiting for a
  * pause or a hold being written, whose read of the lease token may have been before this lease's commit — then read
  * again, so either that write saw this token, or this one sees that mark. The fence only rises.
  */
 export async function inheritFence(client: PoolClient, tree: Tree, token: number): Promise<void> {
+  // seeded first: a pause (or hold) whose own seed of the row is not committed yet is waited for here — without the
+  // seed the lock below finds no row, the pause's token read predates this lease's commit, and the new token went unfenced
+  await seedFence(client, tree);
   await firstRowOf(client, LOCK_FOR_INHERIT, [tree.tenantId, tree.rootExecutionId]);
   await changesOf(
     client,

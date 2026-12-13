@@ -33,7 +33,7 @@ const NEXT = { "0003_next_for_1104.sql": "CREATE TABLE agboss_next_for_1104 (id 
 const BASELINE = migrationsIn();
 const FILES = migrationsIn(migrationsFolder(NEXT));
 const BASELINE_NEWEST = "2:0_1_3_steer_fence";
-const NEWEST = "2:next_for_1104";
+const NEWEST = "3:next_for_1104";
 const SHORT = { maxMs: 600, pollMs: 100, capMs: 600 };
 const pools: pg.Pool[] = [];
 

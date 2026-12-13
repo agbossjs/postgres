@@ -84,7 +84,7 @@ describe("#1104: migrate refuses while an execution lease is live", () => {
 
     const report = await migrateWith({ url }, withNext());
 
-    expect(report.applied.map((migration) => migration.version)).toEqual([2]);
+    expect(report.applied.map((migration) => migration.version)).toEqual([3]);
   });
 
   it("AC3: allowLiveLeases: true migrates over a live lease", async () => {
@@ -93,7 +93,7 @@ describe("#1104: migrate refuses while an execution lease is live", () => {
 
     const report = await migrateWith({ url, allowLiveLeases: true }, withNext());
 
-    expect(report.applied.map((migration) => migration.version)).toEqual([2]);
+    expect(report.applied.map((migration) => migration.version)).toEqual([3]);
   });
 
   it("AC4: nothing to apply is a no-op with live leases", async () => {
@@ -108,6 +108,6 @@ describe("#1104: migrate refuses while an execution lease is live", () => {
   it("AC5: a database with no history (the first migrate) has no leases to look at", async () => {
     const report = await migrateWith({ url: await freshSchema() }, migrationsIn());
 
-    expect(report.applied.map((migration) => migration.version)).toEqual([1]);
+    expect(report.applied.map((migration) => migration.version)).toEqual([1, 2]);
   });
 });

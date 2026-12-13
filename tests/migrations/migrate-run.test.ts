@@ -86,7 +86,7 @@ describe("createSchema: the schema a run is given", () => {
     } finally {
       await creator.end();
     }
-    expect(await historyOf(urlOnSchema(serverUrl(), schema))).toHaveLength(1);
+    expect(await historyOf(urlOnSchema(serverUrl(), schema))).toHaveLength(migrationsIn().length);
   });
 });
 
