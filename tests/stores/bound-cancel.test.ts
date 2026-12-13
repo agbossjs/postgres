@@ -1,7 +1,7 @@
 import { HoldReason, StatusTrigger, StoreClock, StoreTimeSource, ThreadStatus } from "@agboss/core";
 import { VirtualClock } from "@agboss/core/testing";
 import pg from "pg";
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
 import { PostgresExecutionLeaseRepository } from "../../src/index.js";
 import { TestApplicationContext } from "../support/application-context.js";
 import { onSchema, testDatabase } from "../support/database.js";
@@ -15,9 +15,15 @@ import { connectionTo } from "../support/stores.js";
  * no seed row, no mark, no history row.
  */
 const database = testDatabase();
+/** One small pool per test, ended after it: the file's stores share it (agbossjs/agboss#978's connection bound). */
+let shared: ReturnType<typeof connectionTo> | undefined;
+afterEach(() => {
+  shared = undefined;
+});
+const connection = () => (shared ??= connectionTo(database.url(), 2));
 const leasesOn = () =>
   new PostgresExecutionLeaseRepository(
-    connectionTo(database.url()),
+    connection(),
     new StoreClock(StoreTimeSource.Test, new VirtualClock()),
     new TestApplicationContext(),
   );

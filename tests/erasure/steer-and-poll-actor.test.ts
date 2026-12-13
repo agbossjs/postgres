@@ -46,7 +46,7 @@ const sql = async (text: string, values: unknown[] = []): Promise<Record<string,
   (await onSchema(database.url(), text, values)).rows as Record<string, unknown>[];
 
 function storesOn() {
-  const connection = connectionTo(database.url());
+  const connection = connectionTo(database.url(), 2);
   const clock = new StoreClock(StoreTimeSource.Test, new VirtualClock());
   const history = new PostgresExecutionHistoryRepository(connection);
   const records = new PostgresExecutionRecordRepository(

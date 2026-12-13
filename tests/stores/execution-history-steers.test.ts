@@ -4,7 +4,7 @@ import {
   type ExecutionSteerEntry,
 } from "@agboss/core";
 import pg from "pg";
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
 import { PostgresExecutionHistoryRepository } from "../../src/index.js";
 import { steersMerged } from "../../src/stores/history/history-steers.js";
 import { onSchema, testDatabase } from "../support/database.js";
@@ -19,7 +19,13 @@ import { connectionTo } from "../support/stores.js";
  * and the merge's rule itself.
  */
 const database = testDatabase();
-const historyOn = () => new PostgresExecutionHistoryRepository(connectionTo(database.url()));
+/** One small pool per test, ended after it: the file's stores share it (agbossjs/agboss#978's connection bound). */
+let shared: ReturnType<typeof connectionTo> | undefined;
+afterEach(() => {
+  shared = undefined;
+});
+const connection = () => (shared ??= connectionTo(database.url(), 2));
+const historyOn = () => new PostgresExecutionHistoryRepository(connection());
 const sql = async (text: string, values: unknown[] = []): Promise<Record<string, unknown>[]> =>
   (await onSchema(database.url(), text, values)).rows as Record<string, unknown>[];
 const steer = (

@@ -80,7 +80,7 @@ describe("upgrading a 0.1.2 database to 0.1.3", () => {
       (await schemaDumpOf(url)).replaceAll(/t_[0-9a-f]{12}/g, "s");
     expect(await shape(upgraded)).toBe(await shape(fresh));
     const leases = new PostgresExecutionLeaseRepository(
-      connectionTo(upgraded),
+      connectionTo(upgraded, 2),
       new StoreClock(StoreTimeSource.Test, new VirtualClock()),
       new TestApplicationContext(),
     );
