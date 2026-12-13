@@ -13,9 +13,25 @@ import { escapedJsonOf } from "../nul-escape.js";
  */
 
 /**
+ * The operators' directives the row holds (agbossjs/agboss#1529): a save keeps them, as they are at the moment of the
+ * update, when the row has any (a record that carries its own and a row with none: the record's stay). A constant of its
+ * own, so the mutation shard drops it.
+ */
+const KEPT_STEERS = `CASE WHEN h.record ? 'steers' THEN jsonb_build_object('steers', h.record -> 'steers')
+      ELSE '{}'::jsonb END`;
+
+/**
+ * The actor ids of the directives the row keeps (every `steers[].actor.id`, as the column keeps them: NUL-escaped): added
+ * to the ids of the saved record, once each in the order met, so an anonymisation still finds the row by the actors of directives the save did not
+ * carry. A constant of its own, so the mutation shard drops it.
+ */
+const STEER_ACTOR_IDS = `'$.steers[*].actor.id ? (@.type() == "string")'`;
+
+/**
  * The save: a row not there yet is written as given; an existing row takes the record but keeps, as
  * the row holds them at the moment of the update, its `feedback`, its `anomalies`, its first
- * `startedAt` (and `started_at`, `started_ms`, the counts that mirror them) — so the keyset position
+ * `startedAt` (and `started_at`, `started_ms`, the counts that mirror them) and its directives with their actors' ids
+ * (agbossjs/agboss#1529) — so the keyset position
  * of a row never moves and feedback appended while the execution ran survives the save that ends it.
  */
 export const SAVE = `INSERT INTO agboss_execution_history AS h
@@ -31,11 +47,16 @@ export const SAVE = `INSERT INTO agboss_execution_history AS h
     route = EXCLUDED.route,
     status = EXCLUDED.status,
     payload_compacted = EXCLUDED.payload_compacted,
-    actor_ids = EXCLUDED.actor_ids,
+    actor_ids = EXCLUDED.actor_ids || ARRAY(
+      SELECT id FROM (
+        SELECT kept #>> '{}' AS id, min(at) AS at
+        FROM jsonb_path_query(h.record, ${STEER_ACTOR_IDS}) WITH ORDINALITY AS steer(kept, at) GROUP BY 1
+      ) AS ids WHERE NOT id = ANY(EXCLUDED.actor_ids) ORDER BY at),
     record = EXCLUDED.record || jsonb_build_object(
       'startedAt', h.record -> 'startedAt',
       'feedback', h.record -> 'feedback',
-      'anomalies', h.record -> 'anomalies')`;
+      'anomalies', h.record -> 'anomalies')
+      || ${KEPT_STEERS}`;
 
 /** The save's parameters, in the order of `SAVE`: the record as the write guard keeps it, and the actor ids it names. */
 export const saveParametersOf = (

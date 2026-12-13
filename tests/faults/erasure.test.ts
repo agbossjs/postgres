@@ -9,7 +9,7 @@ import {
 } from "@agboss/core";
 import { VirtualClock } from "@agboss/core/testing";
 import { seconds } from "@agboss/core/units";
-import { emptyCheckpoint } from "@langchain/langgraph-checkpoint";
+import { emptyCheckpoint } from "@agboss/core/stores";
 import { describe, expect, it } from "vitest";
 import { PostgresCheckpointSaver, PostgresExecutionLeaseRepository } from "../../src/index.js";
 import { TestApplicationContext } from "../support/application-context.js";

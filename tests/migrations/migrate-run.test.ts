@@ -82,7 +82,7 @@ describe("createSchema: the schema a run is given", () => {
       });
       await creator.query("COMMIT");
 
-      expect((await run).applied).toHaveLength(1);
+      expect((await run).applied).toHaveLength(migrationsIn().length);
     } finally {
       await creator.end();
     }

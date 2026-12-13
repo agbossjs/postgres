@@ -14,12 +14,12 @@ vi.mock("node:fs", async (original) => {
 describe("the package's migration files, listed out of order", () => {
   it("are applied by version, not in the order the folder lists them", () => {
     const folder = migrationsFolder({
-      "0002_second.sql": "SELECT 1;",
       "0003_third.sql": "SELECT 1;",
+      "0004_fourth.sql": "SELECT 1;",
     });
 
     const versions = migrationsIn(folder).map((file) => file.version);
 
-    expect(versions).toEqual([1, 2, 3]);
+    expect(versions).toEqual([1, 2, 3, 4]);
   });
 });

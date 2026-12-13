@@ -1,5 +1,5 @@
-import type { RunnableConfig } from "@langchain/core/runnables";
-import { emptyCheckpoint, type PendingWrite } from "@langchain/langgraph-checkpoint";
+import type { RunnableConfig } from "@agboss/core/stores";
+import { emptyCheckpoint, type PendingWrite } from "@agboss/core/stores";
 import { ExecutionError } from "@agboss/core";
 import pg from "pg";
 import { afterEach, describe, expect, it } from "vitest";

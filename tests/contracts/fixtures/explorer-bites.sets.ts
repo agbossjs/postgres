@@ -49,8 +49,8 @@ function brokenSet(name: string, leasesOf: LeasesOf): void {
 
 /** A lease store whose cancel mark never lands (agbossjs/agboss#909): the fence reverted. */
 class UnmarkedLeases extends PostgresExecutionLeaseRepository {
-  override requestCancel(): Promise<void> {
-    return Promise.resolve();
+  override requestCancel(): Promise<boolean> {
+    return Promise.resolve(true);
   }
 }
 

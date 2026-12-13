@@ -13,8 +13,8 @@ import { historyOf } from "../support/schema-dump.js";
  * instance of the old version. An idle old instance holds no lease — the guard cannot see it.
  */
 
-/** A later release's migration: the baseline is 0001, so the next one is 0002 (a test's own file). */
-const NEXT = { "0002_next_for_1104.sql": "CREATE TABLE agboss_next_for_1104 (id integer);" };
+/** A later release's migration: the package's newest is 0002, so the next one is 0003 (a test's own file). */
+const NEXT = { "0003_next_for_1104.sql": "CREATE TABLE agboss_next_for_1104 (id integer);" };
 
 /** The migrations of the package with a later release's next one. */
 const withNext = (): ReturnType<typeof migrationsIn> => migrationsIn(migrationsFolder(NEXT));
@@ -62,7 +62,7 @@ describe("#1104: migrate refuses while an execution lease is live", () => {
     });
     expect((error as Error).message).toMatch(/3 live execution lease/);
     expect((error as Error).message).toMatch(/allowLiveLeases/);
-    expect((await historyOf(url)).at(-1)).toBe("1:baseline_0_1_2");
+    expect((await historyOf(url)).at(-1)).toBe("2:0_1_3_steer_fence");
   });
 
   it("AC1: the samples are at most 5 holders, the count is all of them", async () => {

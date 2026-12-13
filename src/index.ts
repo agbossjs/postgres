@@ -28,6 +28,7 @@ export { PostgresExecutionLeaseRepository } from "./stores/postgres-execution-le
 // the layer `PostgresExecutionLeaseRepository` is built on (its public type names it)
 export { PostgresLeaseMarks } from "./stores/postgres-lease-marks.repository.js";
 export { PostgresErasureLeases } from "./stores/postgres-erasure-leases.repository.js";
+export { PostgresSteerLeases } from "./stores/postgres-steer-leases.repository.js";
 export { PostgresExecutionTreeRepository } from "./stores/postgres-execution-tree.repository.js";
 export {
   migratePostgres,

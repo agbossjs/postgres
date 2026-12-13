@@ -70,6 +70,7 @@ describe("the pause listing's statement", () => {
         channel: "slack",
         assignee: "ann",
         externalRef: "JIRA-1",
+        pauseId: "pause-9",
         expiresBefore: new Date("2026-01-05T10:00:00.000Z"),
       },
       "7",
@@ -81,6 +82,7 @@ describe("the pause listing's statement", () => {
     expect(sql).toContain("(record ->> 'channel') = $5::text");
     expect(sql).toContain("(record -> 'assignees') @> jsonb_build_array($6::text)");
     expect(sql).toContain("(record ->> 'externalRef') = $7::text");
+    expect(sql).toContain("pause_id = $8::text");
     expect(sql).toContain("expires_at IS NOT NULL AND expires_at < $4::timestamptz");
     expect(sent[0]?.values).toEqual([
       "7",
@@ -90,6 +92,7 @@ describe("the pause listing's statement", () => {
       "slack",
       "ann",
       "JIRA-1",
+      "pause-9",
       3,
     ]);
   });
@@ -99,7 +102,7 @@ describe("the pause listing's statement", () => {
 
     await new PauseScans(pool).ofAllTenants(PENDING, "0", 1);
 
-    expect(sent[0]?.sql).not.toMatch(/assignees|externalRef|channel|target|expires_at/u);
+    expect(sent[0]?.sql).not.toMatch(/assignees|externalRef|channel|target|expires_at|pause_id/u);
   });
 });
 

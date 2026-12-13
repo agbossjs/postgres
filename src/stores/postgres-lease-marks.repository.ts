@@ -3,6 +3,7 @@ import {
   ClusterLeaseSyncOutcome,
   ExecutionLeaseRepository,
   MirroredLeaseState,
+  type CancelRequestArgs,
   type ClusterLeaseMirror,
   type ClusterLeaseTake,
   type ClusterLeaseSync,
@@ -122,11 +123,12 @@ export abstract class PostgresLeaseMarks
     return row === undefined ? undefined : MirrorRow.parse(row);
   }
 
-  requestCancel(tree: ExecutionTree, transition?: NewStatusTransition): Promise<void> {
-    const now = storeNowOf(this.clock);
-    return inPoolTransaction(this.connection.pool, (client) =>
-      markCancel(client, tree, { now, at: this.clock.now(), transition }),
-    );
+  requestCancel(...[tree, transition, options]: CancelRequestArgs): Promise<boolean> {
+    const write = {
+      ...{ now: storeNowOf(this.clock), at: this.clock.now(), transition },
+      expectedHoldEpoch: options?.expectedHoldEpoch,
+    };
+    return inPoolTransaction(this.connection.pool, (client) => markCancel(client, tree, write));
   }
 
   isCancelRequested(tree: ExecutionTree): Promise<boolean> {

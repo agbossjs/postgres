@@ -347,9 +347,10 @@ npx agboss-postgres migrate --schema desk   # the database: POSTGRES_URL from th
 
 ```text
 applied 0001_baseline_0_1_2 (public)
+applied 0002_0_1_3_steer_fence (public)
 ```
 
-A second run prints `nothing to apply: public is at migration 1`. The index behind `latestByStep`
+A second run prints `nothing to apply: public is at migration 2`; a 0.1.2 database applies `0002_0_1_3_steer_fence` alone. The index behind `latestByStep`
 (`agboss_checkpoints_latest_by_step`: a thread's newest checkpoint by step) is created with the table, by the
 baseline migration.
 
@@ -475,10 +476,11 @@ Job, so a pod never waits on another's migration at start and needs no right to 
 - `agboss_schema_migrations (version, name, checksum, applied_at)` records what ran; an applied
   migration whose file changed fails the run (`PostgresMigrationChangedError`).
 
-| Migration             | Tables                                                                                                                                                                                                                                                                                                                                                                                                                                 |
-| --------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `0001_baseline_0_1_1` | the whole 0.1.1 schema (agbossjs/agboss#1321c): the leases, records, trees, pauses and notices, queue, fenced effects, outbound calls, audit log, cost ledger, history, rate limits, mesh requests, A2A tasks and direct messages, execution ids and the Turn tables — 0.1.0's migrations 0001-0035 squashed; no 0.1.0 database is migrated. Each store train that changes a table adds the next numbered file, when the train is cut. |
-| LangGraph             | `checkpoints`, `checkpoint_blobs`, `checkpoint_writes`, `checkpoint_migrations`                                                                                                                                                                                                                                                                                                                                                        |
+| Migration                | Tables                                                                                                                                                                                                                                                                                                                                                                                                                                 |
+| ------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `0001_baseline_0_1_1`    | the whole 0.1.1 schema (agbossjs/agboss#1321c): the leases, records, trees, pauses and notices, queue, fenced effects, outbound calls, audit log, cost ledger, history, rate limits, mesh requests, A2A tasks and direct messages, execution ids and the Turn tables — 0.1.0's migrations 0001-0035 squashed; no 0.1.0 database is migrated. Each store train that changes a table adds the next numbered file, when the train is cut. |
+| `0002_0_1_3_steer_fence` | the 0.1.3 train (agbossjs/postgres#154): `pending_steer jsonb` on `agboss_tree_fences` (an operator's pending directive, agbossjs/agboss#1529; cleared by phase 2 of an erasure) and `agboss_pauses_by_pause_id` (a pause found by its id across tenants, agbossjs/agboss#1520). Both additive: a 0.1.2 instance still running is unaffected.                                                                                          |
+| LangGraph                | `checkpoints`, `checkpoint_blobs`, `checkpoint_writes`, `checkpoint_migrations`                                                                                                                                                                                                                                                                                                                                                        |
 
 ## Pauses (agbossjs/agboss#1307)
 

@@ -7,7 +7,7 @@ import {
   StoreCapability,
 } from "@agboss/core/testing/contracts";
 import { minutes } from "@agboss/core/units";
-import type { BaseCheckpointSaver } from "@langchain/langgraph-checkpoint";
+import type { BaseCheckpointSaver } from "@agboss/core/stores";
 import { beforeAll } from "vitest";
 import {
   PostgresA2ADirectMessageRepository,

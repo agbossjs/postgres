@@ -33,7 +33,7 @@ describe("agboss-postgres migrate", () => {
       expect.stringMatching(/^applied 0001_baseline_0_1_2 \(t_/),
     ]);
     expect(second.lines).toEqual([
-      expect.stringMatching(/^nothing to apply: t_\w+ is at migration 1$/),
+      expect.stringMatching(/^nothing to apply: t_\w+ is at migration 2$/),
     ]);
     expect([...first.errors, ...second.errors]).toEqual([]);
   });
@@ -43,7 +43,7 @@ describe("agboss-postgres migrate", () => {
     const io = ioOf({ POSTGRES_URL: url });
 
     expect(await runCommand(["migrate"], io)).toBe(ExitCode.Ok);
-    expect(io.lines).toHaveLength(1);
+    expect(io.lines).toHaveLength(2);
   });
 
   it("agbossjs/agboss#891: DATABASE_URL is still read for one release, when POSTGRES_URL is unset", async () => {
@@ -51,7 +51,7 @@ describe("agboss-postgres migrate", () => {
     const io = ioOf({ DATABASE_URL: url });
 
     expect(await runCommand(["migrate"], io)).toBe(ExitCode.Ok);
-    expect(io.lines).toHaveLength(1);
+    expect(io.lines).toHaveLength(2);
     expect(USAGE).toContain("DATABASE_URL is still read when POSTGRES_URL is unset");
   });
 
@@ -183,13 +183,13 @@ describe("agboss-postgres migrate", () => {
     const url = await freshSchema();
     await migrateWith(
       { url },
-      migrationsIn(migrationsFolder({ "0002_later.sql": "CREATE TABLE later (id integer);" })),
+      migrationsIn(migrationsFolder({ "0003_later.sql": "CREATE TABLE later (id integer);" })),
     );
     const io = ioOf();
 
     expect(await runCommand(["migrate", "--url", url], io)).toBe(ExitCode.Failed);
     expect(io.errors[0]).toMatch(
-      /^agboss-postgres: the migration failed — the PostgreSQL schema is at migration 2/,
+      /^agboss-postgres: the migration failed — the PostgreSQL schema is at migration 3/,
     );
   });
 
