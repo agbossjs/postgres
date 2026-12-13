@@ -77,15 +77,16 @@ export async function documentsIn(
 
 /** Splits Markdown at headings, then merges paragraphs into chunks of at most `max` characters. */
 export function chunkMarkdown(text: string, max: number): readonly string[] {
-  const paragraphs = text
-    .split(/\n(?=#{1,6} )|\n\s*\n/u)
-    .map((p) => p.trim())
-    .filter((p) => p !== "");
+  const paragraphs = text.split(/\n(?=#{1,6} )|\n\s*\n/u).map((p) => p.trim());
   const chunks: string[] = [];
   let current = "";
-  for (const paragraph of paragraphs.flatMap((p) =>
-    p.length <= max ? [p] : (p.match(new RegExp(`[\\s\\S]{1,${String(max)}}`, "gu")) ?? []),
-  )) {
+  // a paragraph longer than a chunk is cut every `max` code units (the core's `[\s\S]{1,max}` without `u`); an empty
+  // one (blank, once trimmed) has no piece
+  const pieces = (p: string): readonly string[] =>
+    Array.from({ length: Math.ceil(p.length / max) }, (_piece, at) =>
+      p.slice(at * max, (at + 1) * max),
+    );
+  for (const paragraph of paragraphs.flatMap(pieces)) {
     const startsSection = /^#{1,6} /u.test(paragraph);
     if (current !== "" && (startsSection || current.length + paragraph.length + 2 > max)) {
       chunks.push(current);

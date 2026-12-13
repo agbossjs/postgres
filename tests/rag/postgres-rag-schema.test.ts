@@ -82,7 +82,7 @@ describe("migratePostgresRag", () => {
         tableName: "rag_shaped",
         textSearchConfig: "english",
       }),
-    ).rejects.toThrow(PostgresRagSchemaError);
+    ).rejects.toThrow(/not searched with the text search configuration english/u);
   });
 
   it("names a server without pgvector: PostgresVectorExtensionMissingError, no DDL sent", async () => {
@@ -132,12 +132,23 @@ describe("a source's start", () => {
 
   it("checks the table under SchemaSetup.Check (the default): missing → PostgresRagSchemaError naming the command", async () => {
     const source = sourceOn(SchemaSetup.Check, "rag_start");
-    await expect(source.onInit()).rejects.toThrow(/agboss-postgres migrate --rag/u);
+    await expect(source.onInit()).rejects.toBeInstanceOf(PostgresRagSchemaError);
+    await expect(source.onInit()).rejects.toThrow(
+      /the table rag_start is missing — run `npx agboss-postgres migrate --rag/u,
+    );
   });
 
   it("makes it under SchemaSetup.MigrateOnStart, after which the check passes", async () => {
     await sourceOn(SchemaSetup.MigrateOnStart, "rag_start2").onInit();
 
     await expect(sourceOn(SchemaSetup.Check, "rag_start2").onInit()).resolves.toBeUndefined();
+  });
+
+  it("a table with no tsv column (not one this package made) is refused by the check", async () => {
+    await onSchema(database.url(), "CREATE TABLE rag_notsv (embedding public.vector(6))");
+
+    await expect(sourceOn(SchemaSetup.Check, "rag_notsv").onInit()).rejects.toThrow(
+      /rag_notsv is not searched with the text search configuration simple/u,
+    );
   });
 });

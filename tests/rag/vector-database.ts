@@ -54,6 +54,27 @@ export function vectorDatabase(): { readonly url: () => string } {
   };
 }
 
+/**
+ * A database of its own on the vector server, with no extension installed (pgvector available, not created): what a
+ * first start or a first `migrate --rag` meets. Dropped after the file.
+ */
+export function bareVectorDatabase(): { readonly url: () => string } {
+  const name = `${newSchemaName()}_db`;
+  beforeAll(async () => {
+    await onVectorServer(`CREATE DATABASE ${name}`);
+  });
+  afterAll(async () => {
+    await onVectorServer(`DROP DATABASE IF EXISTS ${name} WITH (FORCE)`);
+  });
+  return {
+    url: () => {
+      const url = new URL(vectorServerUrl());
+      url.pathname = `/${name}`;
+      return url.toString();
+    },
+  };
+}
+
 /** Folders of documents, one per scope key, written by a test and read by the source's `directory` callback. */
 export class DocumentFolders {
   readonly #root = mkdtempSync(join(tmpdir(), "agboss-rag-"));

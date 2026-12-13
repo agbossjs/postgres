@@ -1,4 +1,5 @@
 import { PostgresConnection } from "../connection/postgres-connection.js";
+import { quotedIdentifier } from "../connection/settings.js";
 import { migratedRagSchema, DEFAULT_RAG_TABLE, DEFAULT_TEXT_SEARCH_CONFIG } from "./rag-schema.js";
 
 /** What `migratePostgresRag` makes: the database, its schema, the table's shape. */
@@ -24,13 +25,14 @@ export interface MigratePostgresRagOptions {
 export async function migratePostgresRag(options: MigratePostgresRagOptions): Promise<void> {
   const connection = new PostgresConnection({
     url: options.url,
+    // Stryker disable next-line ConditionalExpression: equivalent: a `schema` of `undefined` is the settings' unset schema
     ...(options.schema === undefined ? {} : { schema: options.schema }),
     poolSize: 1,
   });
   try {
     if (options.schema !== undefined)
       await connection.pool.query(
-        `CREATE SCHEMA IF NOT EXISTS "${options.schema.replaceAll('"', '""')}"`,
+        `CREATE SCHEMA IF NOT EXISTS ${quotedIdentifier(options.schema)}`,
       );
     await migratedRagSchema(connection.pool, {
       tableName: options.tableName ?? DEFAULT_RAG_TABLE,

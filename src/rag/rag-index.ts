@@ -84,6 +84,7 @@ async function vectorsOf(
   dimensions: number,
   embed: ((texts: readonly string[]) => Promise<EmbeddedBatch>) | undefined,
 ): Promise<readonly Float32Array[]> {
+  // Stryker disable next-line ArrayDeclaration: equivalent: no chunk to embed, the vectors are read per chunk embedded (none)
   if (texts.length === 0) return [];
   if (embed === undefined)
     throw new TypeError(

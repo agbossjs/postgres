@@ -69,7 +69,7 @@ export async function vectorSchemaOf(database: Queryable): Promise<string | unde
 }
 
 /** The extension installed when the server has it; `PostgresVectorExtensionMissingError` when it does not. */
-async function installedVector(pool: pg.Pool): Promise<string> {
+export async function installedVector(pool: pg.Pool): Promise<string> {
   const found = await vectorSchemaOf(pool);
   if (found !== undefined) return found;
   const available = await firstRowOf(

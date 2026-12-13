@@ -73,9 +73,11 @@ function denseArm(shape: QueryShape, at: number): string {
     ORDER BY ${ARM_ORDER}`;
 }
 
-/** One arm alone (`lexical` or `dense`), `$6` its query. */
-export const armStatement = (shape: QueryShape, arm: "lexical" | "dense"): string =>
-  arm === "lexical" ? lexicalArm(shape, 6) : denseArm(shape, 6);
+/** The lexical arm alone, `$6` its `to_tsquery` text. */
+export const lexicalStatement = (shape: QueryShape): string => lexicalArm(shape, 6);
+
+/** The dense arm alone, `$6` the query's vector. */
+export const denseStatement = (shape: QueryShape): string => denseArm(shape, 6);
 
 /** Each arm's part of the fused score: $8 the lexical weight, $9 the dense weight, $11 RRF's k (rrf only). */
 function partsOf(fusion: ResolvedRagFusionPolicy): {

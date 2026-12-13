@@ -128,7 +128,6 @@ export class PostgresHybridRagSource<
       ...options,
       policy,
     });
-    options.signal.throwIfAborted();
     return { results, costUsd: usd(0) };
   }
 

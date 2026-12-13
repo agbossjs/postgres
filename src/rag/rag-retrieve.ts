@@ -1,4 +1,5 @@
 import type {
+  ResolvedRagDense,
   RagRetrieveOptions,
   RagSearchResultDto,
   ResolvedRagRetrievalPolicy,
@@ -8,7 +9,13 @@ import { z } from "zod";
 import { rowsOf } from "../connection/query.js";
 import { inPoolTransaction } from "../connection/transaction.js";
 import { unescapedText } from "../stores/nul-escape.js";
-import { armStatement, hybridStatement, tsQueryOf, vectorTextOf } from "./rag-query.js";
+import {
+  denseStatement,
+  hybridStatement,
+  lexicalStatement,
+  tsQueryOf,
+  vectorTextOf,
+} from "./rag-query.js";
 import { vectorSchemaOf, type RagTableShape } from "./rag-schema.js";
 import { PostgresRagSchemaError } from "./rag-errors.js";
 import type { ScopeRows } from "./rag-index.js";
@@ -56,12 +63,10 @@ function assertLanguage(policy: ResolvedRagRetrievalPolicy, shape: RagTableShape
 
 /** The query's vector checked against the table: present, of its length, compared by cosine. */
 function vectorOf(
-  policy: ResolvedRagRetrievalPolicy,
+  dense: ResolvedRagDense,
   shape: RagTableShape,
   vector: Float32Array | undefined,
 ): string {
-  if (policy.mode === "lexical") return "";
-  const { dense } = policy;
   if (dense.similarity !== "cosine")
     throw new TypeError(
       `PostgresHybridRagSource: it compares vectors by cosine, not ${dense.similarity}`,
@@ -76,24 +81,23 @@ function vectorOf(
   return vectorTextOf(vector);
 }
 
-/** The statement and parameters of a retrieval; `undefined` when it can match nothing (a lexical query of no words). */
+/** The statement and parameters of a retrieval. */
 function statementOf(
   shape: RagTableShape & { readonly ext: string },
   rows: ScopeRows,
   options: RagRetrieveOptions<unknown> & { readonly policy: ResolvedRagRetrievalPolicy },
   words: string | undefined,
-): { readonly sql: string; readonly values: readonly unknown[] } | undefined {
+): { readonly sql: string; readonly values: readonly unknown[] } {
   const { policy, topK } = options;
   const query = { table: shape, ext: shape.ext };
   const key = [rows.corpus, rows.tenantId, rows.scopeId];
-  const filter = options.filter === undefined ? null : JSON.stringify(options.filter);
-  const vector = vectorOf(policy, shape, options.queryVector);
+  // no filter: `undefined`, which node-postgres binds as NULL
+  const filter = JSON.stringify(options.filter);
   if (policy.mode === "lexical")
-    return words === undefined
-      ? undefined
-      : { sql: armStatement(query, "lexical"), values: [...key, topK, filter, words] };
+    return { sql: lexicalStatement(query), values: [...key, topK, filter, words] };
+  const vector = vectorOf(policy.dense, shape, options.queryVector);
   if (policy.mode === "dense")
-    return { sql: armStatement(query, "dense"), values: [...key, topK, filter, vector] };
+    return { sql: denseStatement(query), values: [...key, topK, filter, vector] };
   const { fusion } = policy;
   const perArm = Math.max(policy.candidatesPerArm, topK);
   const { lexical: wl, dense: wd } = fusion.weights;
@@ -117,12 +121,14 @@ export async function retrieved(
   options: RagRetrieveOptions<unknown> & { readonly policy: ResolvedRagRetrievalPolicy },
 ): Promise<readonly RagSearchResultDto[]> {
   assertLanguage(options.policy, shape);
+  const words = tsQueryOf(query);
+  // a query of no words finds nothing by words: no statement is sent for it
+  if (options.policy.mode === "lexical" && words === undefined) return [];
   return inPoolTransaction(pool, async (client) => {
     const ext = await vectorSchemaOf(client);
     if (ext === undefined)
       throw new PostgresRagSchemaError("the vector extension is not installed");
-    const statement = statementOf({ ...shape, ext }, rows, options, tsQueryOf(query));
-    if (statement === undefined) return [];
+    const statement = statementOf({ ...shape, ext }, rows, options, words);
     await client.query(HNSW, [statement.values[3]]);
     return (await rowsOf(client, statement.sql, statement.values)).map(resultOf);
   });
