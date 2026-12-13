@@ -206,6 +206,15 @@ export const SHARDS = {
       "tests/stores/{checkpoint-saver,checkpoint-saver-statements,checkpoint-latest-by-step,checkpoint-root,checkpoint-root-locks,checkpoint-tenant-reads}.test.ts",
     ],
   },
+  // the opt-in hybrid RAG (agbossjs/postgres#153): its schema and its checks, the scope's key in every arm, the native
+  // fusion that must be the core's fuseRetrievals, the incremental build that embeds only what changed, the erasure
+  rag: {
+    timeoutMS: 120_000,
+    mutate: [
+      "src/rag/{postgres-hybrid-rag-source,rag-schema,rag-query,rag-retrieve,rag-index,rag-documents,migrate-rag}.ts",
+    ],
+    tests: ["tests/rag/*.test.ts"],
+  },
   // the schema: the migrations, their history and its check, the checkpoint tables, the live-lease
   // guard of an upgrade and a migrating start's wait for leases to lapse (agbossjs/agboss#1104)
   migrations: {
@@ -251,6 +260,11 @@ export const NON_SHARDED_SRC = new Set([
   "src/driver.ts",
   "src/connection/driver-settings.ts",
   "src/redaction.ts",
+  // the RAG's command line (tests/rag/rag-command.test.ts), its entry, its errors and its data map (no behaviour)
+  "src/cli-rag.ts",
+  "src/rag/index.ts",
+  "src/rag/rag-errors.ts",
+  "src/rag/rag-data-map.ts",
   // No compare-and-set, claim or once-only write in these: the audit log is an append-only `INSERT` read
   // back in the order of its time and its identity; the history's row reader only parses what a row holds
   "src/stores/postgres-execution-audit-log.repository.ts",

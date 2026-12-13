@@ -18,6 +18,8 @@
   "ignoreDependencies": ["tsx"],
   "entry": [
     "src/index.ts",
+    // the opt-in RAG entry, @agboss/postgres/rag (package.json exports, agbossjs/postgres#153)
+    "src/rag/index.ts",
     // the package's CLI (package.json#bin) and its migrations command
     "bin/*.js",
     "scripts/*.mjs",

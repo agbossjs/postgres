@@ -37,6 +37,7 @@ jobs:
             execution-history,
             execution-tree,
             checkpoints,
+            rag,
           ]
     services:
       postgres:
@@ -50,9 +51,22 @@ jobs:
           --health-interval 2s
           --health-timeout 5s
           --health-retries 30
+      pgvector:
+        image: pgvector/pgvector:pg16
+        env:
+          POSTGRES_PASSWORD: pw
+        ports:
+          - 5433:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 2s
+          --health-timeout 5s
+          --health-retries 30
     env:
       MUTATION_SHARD: ${{ matrix.shard }}
       AGBOSS_POSTGRES_TEST_URL: postgres://postgres:pw@localhost:5432/postgres
+      # agbossjs/postgres#153: the rag shard's tests run on pgvector
+      AGBOSS_POSTGRES_VECTOR_TEST_URL: postgres://postgres:pw@localhost:5433/postgres
     steps:
       - uses: actions/checkout@v4
 
