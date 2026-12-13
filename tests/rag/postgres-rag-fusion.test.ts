@@ -131,4 +131,70 @@ describe("the native fusion and fuseRetrievals", () => {
       { numRuns: 60 },
     );
   });
+
+  it("a three-way tie on the fused score is broken by the best rank in either arm, then by the dense rank", async () => {
+    await onSchema(database.url(), "DELETE FROM agboss_rag_chunks");
+    const vectors: Readonly<Record<string, readonly number[]>> = {
+      "zeta zeta zeta zeta": [1, 0.6, 0],
+      "zeta zeta zeta": [1, 0.3, 0],
+      "zeta zeta": [1, 0, 0],
+      zeta: [0, 1, 0],
+    };
+    folders.write(
+      { tenantId: "ties", scopeId: "ties" },
+      Object.keys(vectors).map((text, at) => ({ source: `${"abcd"[at] ?? "x"}.md`, text })),
+    );
+    const source = new Probe(connectionTo(database.url()), {
+      dimensions: 3,
+      directory: folders.directory,
+    });
+    const scope = { tenantId: "ties", scopeId: "ties", signal };
+    await source.build({
+      ...scope,
+      embedDocuments: (texts) =>
+        Promise.resolve({
+          vectors: texts.map((text) => Float32Array.from(vectors[text] ?? [0, 0, 1])),
+          tokens: 0,
+          costUsd: usd(0),
+          usage: [],
+        }),
+    });
+    const fusion = {
+      strategy: "weighted" as const,
+      normalization: "rank" as const,
+      weights: { lexical: 1, dense: 1 },
+    };
+    const base = { ...scope, queryVector: Float32Array.from([1, 0, 0]) };
+
+    const native = await source.run("zeta", {
+      ...base,
+      topK: 4,
+      retrieval: {
+        mode: "hybrid",
+        lexical: lexicalOf,
+        dense: denseOf,
+        fusion,
+        candidatesPerArm: 4,
+      },
+    });
+    const lexical = await source.run("zeta", {
+      ...base,
+      topK: 4,
+      retrieval: { mode: "lexical", lexical: lexicalOf },
+    });
+    const dense = await source.run("zeta", {
+      ...base,
+      topK: 4,
+      retrieval: { mode: "dense", dense: denseOf },
+    });
+
+    expect(lexical.results.map((r) => r.source)).toEqual(["a.md", "b.md", "c.md", "d.md"]);
+    expect(dense.results.map((r) => r.source)).toEqual(["c.md", "b.md", "a.md", "d.md"]);
+    expect(native.results.map((r) => r.source)).toEqual(["c.md", "a.md", "b.md", "d.md"]);
+    expect(
+      fuseRetrievals({ lexical: lexical.results, dense: dense.results }, fusion, 4).map(
+        (r) => r.source,
+      ),
+    ).toEqual(native.results.map((r) => r.source));
+  });
 });
