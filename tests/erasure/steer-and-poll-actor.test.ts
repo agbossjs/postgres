@@ -33,7 +33,12 @@ const request: ActorAnonymisation = {
   tenantId: TENANT,
   actorId: RAW,
   keyring: ring,
-  rewrite: { lookupHash: HASH, pseudonym: "anon:7", anonymiseOrgId: false, keyChecks: ring.keyChecks() },
+  rewrite: {
+    lookupHash: HASH,
+    pseudonym: "anon:7",
+    anonymiseOrgId: false,
+    keyChecks: ring.keyChecks(),
+  },
 };
 
 const database = testDatabase();
