@@ -46,7 +46,7 @@ export const SHARDS = {
     tests: [
       CONFORMANCE,
       "tests/contracts/explorer-bites-*.test.ts",
-      "tests/stores/{execution-lease*,cancel-fence,bound-cancel,steer-fence,fence-mark,framework-hold*,clock-authority,database-time,acceptance-*,minted-thread}.test.ts",
+      "tests/stores/{execution-lease*,cancel-fence,bound-cancel,steer-fence,erased-marks,fence-mark,framework-hold*,clock-authority,database-time,acceptance-*,minted-thread}.test.ts",
     ],
   },
   // the fenced effect and the outbound call: one effect per key, the business key's fingerprint,
