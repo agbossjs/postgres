@@ -1,4 +1,5 @@
-import type { ExecutionTree } from "@agboss/core/stores";
+import { erasedFencedOf, type ExecutionTree } from "@agboss/core/stores";
+import { z } from "zod";
 import type { PoolClient } from "pg";
 import { changesOf, firstRowOf } from "../connection/query.js";
 
@@ -58,4 +59,46 @@ export async function inheritFence(client: PoolClient, tree: Tree, token: number
        AND ((is_externally_paused AND external_pause_mode = 'immediate') OR hold_reason IS NOT NULL)`,
     [tree.tenantId, tree.rootExecutionId, token],
   );
+}
+
+/** Whether the row says erased, the row locked for the write that follows (`WRITE_LOCK`): no row is no erasure. */
+const ERASED_LOCK = `SELECT erased_at IS NOT NULL AS is_erased FROM agboss_tree_fences
+  WHERE tenant_id = $1 AND root_execution_id = $2 ${WRITE_LOCK}`;
+
+const ErasedRow = z.object({ is_erased: z.boolean() });
+
+/**
+ * The tombstone of an erased tree (agbossjs/agboss#1604, #1471 decision 25): `writer`'s write of the tree's marks is refused
+ * with `ExecutionError.Erased` — naming the tree and the writer, never a value, the refusal the core's stores give — when its
+ * fence row says erased. The first thing of the write's transaction, the row locked `FOR UPDATE`: a `markErased` (which
+ * locks the same row) either waits for the write, and clears what it wrote, or is read by it. Nothing is written before.
+ */
+export async function refusedIfErased(
+  client: PoolClient,
+  tree: Tree,
+  writer: string,
+): Promise<void> {
+  const row = await firstRowOf(client, ERASED_LOCK, [tree.tenantId, tree.rootExecutionId]);
+  if (row === undefined || !ErasedRow.parse(row).is_erased) return;
+  throw erasedFencedOf({
+    scopeKey: "write",
+    tenantId: tree.tenantId,
+    leaseExecutionId: tree.rootExecutionId,
+    rootExecutionId: tree.rootExecutionId,
+    token: 0,
+    name: writer,
+  });
+}
+
+/**
+ * The row of a write that seeds it: seeded when there is none (a seed of a row `markErased` is inserting waits for it),
+ * then locked and refused when erased — the seed writes nothing on an erased row, which always exists.
+ */
+export async function seededLiveFence(
+  client: PoolClient,
+  tree: Tree,
+  writer: string,
+): Promise<void> {
+  await seedFence(client, tree);
+  await refusedIfErased(client, tree, writer);
 }
