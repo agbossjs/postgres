@@ -78,8 +78,10 @@ const MARK_ERASED = `INSERT INTO agboss_tree_fences AS f (tenant_id, root_execut
     erased_at = COALESCE(f.erased_at, EXCLUDED.erased_at),
     owner_id = COALESCE(f.owner_id, EXCLUDED.owner_id),
     thread_id = COALESCE(f.thread_id, EXCLUDED.thread_id),
-    external_pause_reason = NULL, pending_steer = NULL
+    external_pause_reason = NULL, pending_steer = NULL,
+    hold_reason = NULL, hold_build = NULL, held_at = NULL, lift_at = NULL
   WHERE f.erased_at IS NULL OR f.external_pause_reason IS NOT NULL OR f.pending_steer IS NOT NULL
+    OR f.hold_reason IS NOT NULL
     OR (f.owner_id IS NULL AND EXCLUDED.owner_id IS NOT NULL)
     OR (f.thread_id IS NULL AND EXCLUDED.thread_id IS NOT NULL)`;
 
@@ -87,7 +89,8 @@ const WasErased = z.object({ is_erased: z.boolean() });
 
 /**
  * `erased_at` on the tree's fence row (once) and its free text cleared — the pause's reason and the pending directive
- * (agbossjs/agboss#1529): a transaction of that row alone —
+ * (agbossjs/agboss#1529) — and the framework's hold (#1604: its reason, build and instants; `hold_epoch` and the fence
+ * stay, they only rise; an erased tree is held by nobody): a transaction of that row alone —
  * a row with nothing left to set (erased, no reason, no key to fill) is not written again, so an erasure asked again
  * rewrites no tuple —
  * it takes no lease, mark or thread lock, so it can neither deadlock with a renewal nor wait for a fenced write beyond

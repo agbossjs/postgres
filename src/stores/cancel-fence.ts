@@ -13,7 +13,15 @@ import type { PoolClient } from "pg";
 import { changesOf, firstRowOf } from "../connection/query.js";
 import { appendStatus } from "./status-log.js";
 import { storeNow } from "./store-time.js";
-import { ROOT_TOKEN, seedFence, SHARE_LOCK, WRITE_LOCK, type Tree } from "./tree-fence.js";
+import {
+  refusedIfErased,
+  ROOT_TOKEN,
+  seededLiveFence,
+  seedFence,
+  SHARE_LOCK,
+  WRITE_LOCK,
+  type Tree,
+} from "./tree-fence.js";
 
 /**
  * The cancel as a fence on PostgreSQL (agbossjs/agboss#909, #1117, #1336): a tree's durable cancel request is
@@ -71,10 +79,12 @@ async function lockedForCancel(client: PoolClient, tree: Tree, write: CancelWrit
   const key = [tree.tenantId, tree.rootExecutionId];
   const epoch = write.expectedHoldEpoch;
   if (epoch !== undefined) {
+    // an erased tree refused first (#1604), its row locked; a bound cancel never seeds
+    await refusedIfErased(client, tree, "requestCancel");
     const row = await firstRowOf(client, LOCK_HELD_AT, [...key, epoch]);
     return row === undefined ? undefined : MarkedRow.parse(row);
   }
-  await seedFence(client, tree);
+  await seededLiveFence(client, tree, "requestCancel");
   return MarkedRow.parse(await firstRowOf(client, LOCK_FOR_CANCEL, key));
 }
 

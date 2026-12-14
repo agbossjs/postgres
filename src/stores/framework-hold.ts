@@ -13,7 +13,13 @@ import { z } from "zod";
 import { changesOf, firstRowOf, rowsOf } from "../connection/query.js";
 import { appendStatus } from "./status-log.js";
 import { storeNow } from "./store-time.js";
-import { ROOT_TOKEN, seedFence, WRITE_LOCK, type Tree } from "./tree-fence.js";
+import {
+  refusedIfErased,
+  ROOT_TOKEN,
+  seededLiveFence,
+  WRITE_LOCK,
+  type Tree,
+} from "./tree-fence.js";
 
 /**
  * The framework's hold of a tree on PostgreSQL (agbossjs/agboss#1458, ADR-0040): its own slot on the
@@ -91,7 +97,7 @@ export async function raiseHold(
   tree: Tree,
   raise: Write & { readonly request: FrameworkHoldRequest },
 ): Promise<FrameworkHold> {
-  await seedFence(client, tree);
+  await seededLiveFence(client, tree, "raiseFrameworkHold");
   const wasHeld = (await readHold(client, tree)) !== undefined;
   await changesOf(client, RAISE, [
     tree.tenantId,
@@ -114,6 +120,7 @@ export async function latchHoldLift(
   tree: Tree,
   now: Date | null,
 ): Promise<FrameworkHold | undefined> {
+  await refusedIfErased(client, tree, "latchHoldLift");
   await changesOf(
     client,
     `UPDATE agboss_tree_fences SET lift_at = COALESCE(lift_at, ${storeNow(3)})
@@ -125,6 +132,7 @@ export async function latchHoldLift(
 
 /** Clears the hold (the epoch and the fence stay) with the history row once; a tree not held is a no-op. */
 export async function clearHold(client: PoolClient, tree: Tree, clear: Write): Promise<void> {
+  await refusedIfErased(client, tree, "clearFrameworkHold");
   if ((await readHold(client, tree)) === undefined) return;
   await changesOf(
     client,

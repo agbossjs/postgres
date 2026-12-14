@@ -18,7 +18,7 @@ import {
 import { isStartBlocked } from "./erasure/erasure-claim.js";
 import { lockedForClaim } from "./erasure/erasure-jobs.js";
 import { appendStatus, lastStatusOf, lockedThread } from "./status-log.js";
-import { seedFence, WRITE_LOCK, type Tree } from "./tree-fence.js";
+import { refusedIfErased, seedFence, WRITE_LOCK, type Tree } from "./tree-fence.js";
 
 /**
  * A tree's pending directive on PostgreSQL (agbossjs/agboss#1529): the column `pending_steer` (`jsonb`, strings NUL-escaped,
@@ -126,6 +126,8 @@ export async function clearedSteer(
   tree: ExecutionTree,
   steerId: string,
 ): Promise<PendingSteer | undefined> {
+  // an erased tree's row takes no write but markErased's (#1604)
+  await refusedIfErased(client, tree, "clearSteer");
   const row = await fenceOf(client, tree, LOCKED_FENCE);
   const stored = pendingSteerOfRow(row?.pending_steer, tree);
   if (stored?.steerId !== steerId) return undefined;

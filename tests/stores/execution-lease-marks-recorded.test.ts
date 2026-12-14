@@ -204,19 +204,22 @@ describe("markCancel", () => {
     return sent;
   };
 
-  it("seeds, then reads whether the cancel is marked FOR UPDATE, then marks", async () => {
+  it("seeds, then refuses an erased tree on the row's lock (#1604), then reads whether the cancel is marked FOR UPDATE, then marks", async () => {
     const sent = await cancelWith(false, TRANSITION);
 
     const statements = sent.filter(({ sql }) => !/^(BEGIN|COMMIT)$/u.test(sql));
     expect(statements[0]?.sql).toContain("INSERT INTO agboss_tree_fences");
     expect(statements[0]?.values).toEqual(["acme", "run-1"]);
-    // locked whatever the mark is: two concurrent cancels act in turn, and the second sees the first
     expect(squeezed(statements[1]?.sql ?? "")).toBe(
+      "SELECT erased_at IS NOT NULL AS is_erased FROM agboss_tree_fences WHERE tenant_id = $1 AND root_execution_id = $2 FOR UPDATE",
+    );
+    // locked whatever the mark is: two concurrent cancels act in turn, and the second sees the first
+    expect(squeezed(statements[2]?.sql ?? "")).toBe(
       "SELECT cancel_requested_at IS NOT NULL AS is_marked FROM agboss_tree_fences WHERE tenant_id = $1 AND root_execution_id = $2 FOR UPDATE",
     );
-    expect(statements[1]?.values).toEqual(["acme", "run-1"]);
-    expect(statements[2]?.sql).toContain("cancel_requested_at = COALESCE");
-    expect(statements[2]?.values).toEqual(["acme", "run-1", NOW]);
+    expect(statements[2]?.values).toEqual(["acme", "run-1"]);
+    expect(statements[3]?.sql).toContain("cancel_requested_at = COALESCE");
+    expect(statements[3]?.values).toEqual(["acme", "run-1", NOW]);
   });
 
   it("the history row is written only when this call set the mark, and only when a transition was given", async () => {
