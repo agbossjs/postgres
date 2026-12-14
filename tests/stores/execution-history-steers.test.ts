@@ -117,6 +117,7 @@ describe("recordSteer of the history", () => {
     await history.save(recordOf("hs-5", { tenantId: "hs-y" }));
 
     expect(await history.recordSteer("hs-x", "hs-5", steer("s-1"))).toBe(true);
+    expect(await actorIdsOf("hs-x", "hs-5")).toEqual([["ann"]]);
     expect(await history.recordSteer("hs-z", "hs-5", steer("s-1"))).toBe(false);
 
     expect((await history.findByTenantIdAndExecutionId("hs-y", "hs-5"))?.steers).toBeUndefined();
@@ -208,6 +209,6 @@ describe("steersMerged", () => {
     ]);
     expect(
       steersMerged([settled], { steerId: "s-1", status: ExecutionSteerStatus.Pending }),
-    ).toEqual([settled]);
+    ).toStrictEqual([settled]);
   });
 });

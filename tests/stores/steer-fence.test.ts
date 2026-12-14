@@ -1,5 +1,8 @@
 import {
+  ErasureInProgressError,
+  ErasureKind,
   ExecutionError,
+  HoldReason,
   InterruptMode,
   StatusTrigger,
   StoreClock,
@@ -212,6 +215,7 @@ describe("a steer's rows", () => {
 
     expect(refusal).toBeInstanceOf(StoreError.UnreadableRecord);
     expect(String(refusal)).toContain("sf-9");
+    expect(String(refusal)).toContain("pending steer");
   });
 
   it("markErased clears a directive left on a row already erased (and an erased row with nothing to clear is not rewritten)", async () => {
@@ -223,5 +227,123 @@ describe("a steer's rows", () => {
     expect(await leasesOn().markErased(tree("sf-10"))).toBe(false);
 
     expect(await steerColumnOf("sf-10")).toEqual([{ pending_steer: null }]);
+  });
+
+  it("a clear leaves the column SQL NULL, never a JSON null", async () => {
+    const leases = leasesOn();
+    await leases.recordSteer(tree("sf-11"), recordingOf("sf-11", "s-1"));
+    await leases.clearSteer(tree("sf-11"), "s-1");
+
+    expect(
+      await sql(
+        "SELECT pending_steer IS NULL AS cleared FROM agboss_tree_fences WHERE tenant_id = 'sf-11'",
+      ),
+    ).toEqual([{ cleared: true }]);
+  });
+});
+
+type ErasureSelector =
+  | { readonly kind: ErasureKind.Owner; readonly ownerId: string }
+  | { readonly kind: ErasureKind.Thread; readonly threadId: string };
+
+describe("a steer's refusals", () => {
+  it("an erasure blocking the owner the steer names refuses it, nothing written; the row's own keys are kept", async () => {
+    const leases = leasesOn();
+    await leases.recordSteer(tree("sf-12", "r0"), recordingOf("sf-12", "s-0"));
+    expect(
+      await sql("SELECT owner_id, thread_id FROM agboss_tree_fences WHERE tenant_id = 'sf-12'"),
+    ).toEqual([{ owner_id: "owner-1", thread_id: "thread-1" }]);
+    await leases.recordSteer(tree("sf-12", "r0"), {
+      ...recordingOf("sf-12", "s-1"),
+      ownerId: "owner-2",
+      transition: {
+        tenantId: "sf-12",
+        threadId: "thread-2",
+        actor: "ops-lead",
+        reason: "steer s-1",
+      },
+    });
+    expect(
+      await sql("SELECT owner_id, thread_id FROM agboss_tree_fences WHERE tenant_id = 'sf-12'"),
+    ).toEqual([{ owner_id: "owner-1", thread_id: "thread-1" }]);
+    await leases.openErasure({
+      jobId: "job-sf-12",
+      selector: { kind: ErasureKind.Owner, tenantId: "sf-12", ownerId: "owner-9" },
+      options: "{}",
+    });
+
+    await expect(
+      leases.recordSteer(tree("sf-12", "r1"), {
+        ...recordingOf("sf-12", "s-2"),
+        ownerId: "owner-9",
+      }),
+    ).rejects.toBeInstanceOf(ErasureInProgressError);
+    expect(await leases.pendingSteerOf(tree("sf-12", "r1"))).toBeUndefined();
+  });
+
+  it("each refusal says what it is: erased (naming recordSteer), being cancelled, being stopped, held", async () => {
+    const leases = leasesOn();
+    const refusalOf = (root: string) =>
+      leases
+        .recordSteer(tree("sf-13", root), recordingOf("sf-13", "s-1"))
+        .catch((error: unknown) => error);
+    await leases.markErased(tree("sf-13", "erased"));
+    await leases.requestCancel(tree("sf-13", "cancelled"));
+    await leases.requestStop(tree("sf-13", "stopped"), InterruptMode.AfterStep);
+    await leases.raiseFrameworkHold(tree("sf-13", "held"), {
+      reason: HoldReason.NoCompatibleBuild,
+    });
+
+    expect(await refusalOf("erased")).toMatchObject({
+      details: {
+        scopeKey: "steer",
+        tenantId: "sf-13",
+        leaseExecutionId: "erased",
+        rootExecutionId: "erased",
+        token: 0,
+        effect: "recordSteer",
+      },
+    });
+    expect(String(await refusalOf("cancelled"))).toContain(
+      "the execution is being cancelled: it takes no directive",
+    );
+    expect(String(await refusalOf("stopped"))).toContain(
+      "the execution is being stopped: it takes no directive",
+    );
+    expect(String(await refusalOf("held"))).toContain(
+      "the execution is held by the framework: lift the hold before steering it",
+    );
+  });
+
+  it("an erasure blocks a steer by the owner or thread it names, and by the owner or thread its row keeps", async () => {
+    const leases = leasesOn();
+    // the rows keep owner-1 / thread-1 (the recording's keys); each case erases one key in its own tenant
+    const cases: readonly (readonly [string, ErasureSelector, Partial<SteerRecording>])[] = [
+      ["sf-14a", { kind: ErasureKind.Owner, ownerId: "owner-1" }, { ownerId: "owner-x" }],
+      ["sf-14b", { kind: ErasureKind.Thread, threadId: "thread-1" }, { ownerId: "owner-x" }],
+      ["sf-14c", { kind: ErasureKind.Thread, threadId: "thread-z" }, {}],
+    ];
+    for (const [tenant, selector, fields] of cases) {
+      await leases.recordSteer(tree(tenant), recordingOf(tenant, "s-0"));
+      await leases.openErasure({
+        jobId: `job-${tenant}`,
+        selector: { ...selector, tenantId: tenant },
+        options: "{}",
+      });
+      const recording = recordingOf(tenant, "s-1");
+      // sf-14b names another thread, so only the row's own thread blocks it; sf-14c names the erased one
+      const thread =
+        tenant === "sf-14a" ? "thread-1" : tenant === "sf-14b" ? "thread-y" : "thread-z";
+      const given = {
+        ...recording,
+        ...fields,
+        transition: { ...recording.transition, threadId: thread },
+      };
+
+      await expect(leases.recordSteer(tree(tenant), given)).rejects.toBeInstanceOf(
+        ErasureInProgressError,
+      );
+      expect((await leases.pendingSteerOf(tree(tenant)))?.steerId).toBe("s-0");
+    }
   });
 });

@@ -1,7 +1,7 @@
 import type { RunnableConfig } from "@agboss/core/stores";
 import { emptyCheckpoint, type PendingWrite } from "@agboss/core/stores";
 import { ExecutionError } from "@agboss/core";
-import { CheckpointTreeError } from "../../src/stores/checkpoints/checkpoint-keys.js";
+import { CheckpointTreeError, writeIndexOf } from "../../src/stores/checkpoints/checkpoint-keys.js";
 import { describe, expect, it } from "vitest";
 import { PostgresCheckpointSaver } from "../../src/index.js";
 import {
@@ -581,5 +581,15 @@ describe("PostgresCheckpointSaver never writes into a tree it guessed (agbossjs/
     expect(PUT_SPECIAL_WRITE).toMatch(
       /WHERE agboss_checkpoint_writes\.root_execution_id = EXCLUDED\.root_execution_id/u,
     );
+  });
+});
+
+describe("writeIndexOf", () => {
+  it("LangGraph's special channels have their fixed negative indexes; any other channel its position", () => {
+    expect(
+      ["__error__", "__scheduled__", "__interrupt__", "__resume__", "messages"].map((channel) =>
+        writeIndexOf(channel, 7),
+      ),
+    ).toEqual([-1, -2, -3, -4, 7]);
   });
 });
