@@ -8,6 +8,7 @@ import {
   type CheckpointListOptions,
   type CheckpointMetadata,
   type CheckpointTuple,
+  type LatestByStepCheckpointSaver,
   type PendingWrite,
   type RunnableConfig,
 } from "@agboss/core/stores";
@@ -62,7 +63,10 @@ const withVersions = (checkpoint: Checkpoint, newVersions: ChannelVersions): Che
  * `PostgresConnection` does, when the instance stops.
  */
 @Injectable({ deps: [PostgresConnection], effect: "writes-db" })
-export class PostgresCheckpointSaver extends BaseCheckpointSaver {
+export class PostgresCheckpointSaver
+  extends BaseCheckpointSaver
+  implements LatestByStepCheckpointSaver
+{
   /** What the store keeps of a person (agbossjs/agboss#1470, ADR-0037). */
   static readonly dataMap: DataMap = CHECKPOINT_DATA_MAP;
 
