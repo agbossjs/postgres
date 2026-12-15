@@ -1,4 +1,4 @@
-import { erasedFencedOf, type ExecutionTree } from "@agboss/core/stores";
+import { erasedWriteOf, type ExecutionTree } from "@agboss/core/stores";
 import { z } from "zod";
 import type { PoolClient } from "pg";
 import { changesOf, firstRowOf } from "../connection/query.js";
@@ -69,7 +69,7 @@ const ErasedRow = z.object({ is_erased: z.boolean() });
 
 /**
  * The tombstone of an erased tree (agbossjs/agboss#1604, #1471 decision 25): `writer`'s write of the tree's marks is refused
- * with `ExecutionError.Erased` — naming the tree and the writer, never a value, the refusal the core's stores give — when its
+ * with `ExecutionError.Erased` — naming the tree and the writer, never a value, the core's `erasedWriteOf` (agbossjs/agboss#1599) — when its
  * fence row says erased. The first thing of the write's transaction, the row locked `FOR UPDATE`: a `markErased` (which
  * locks the same row) either waits for the write, and clears what it wrote, or is read by it. Nothing is written before.
  */
@@ -80,14 +80,7 @@ export async function refusedIfErased(
 ): Promise<void> {
   const row = await firstRowOf(client, ERASED_LOCK, [tree.tenantId, tree.rootExecutionId]);
   if (row === undefined || !ErasedRow.parse(row).is_erased) return;
-  throw erasedFencedOf({
-    scopeKey: "write",
-    tenantId: tree.tenantId,
-    leaseExecutionId: tree.rootExecutionId,
-    rootExecutionId: tree.rootExecutionId,
-    token: 0,
-    name: writer,
-  });
+  throw erasedWriteOf(tree, writer);
 }
 
 /**

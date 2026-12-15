@@ -3,9 +3,9 @@ import {
   cancelFencedOf,
   cancelTreeOf,
   erasedFencedOf,
+  erasedWriteOf,
   pauseFencedOf,
   stopFencedOf,
-  type CancelFencedKey,
   type EffectKey,
 } from "@agboss/core/stores";
 import { z } from "zod";
@@ -172,31 +172,24 @@ const ErasedRow = z.object({ is_erased: z.boolean() });
  * phase 2 that marks the tree erased either waits for the write or is read by it; an erased tree refuses the write.
  */
 export async function checkNotErased(client: PoolClient, key: EffectKey): Promise<void> {
-  await refuseErasedTree(client, cancelTreeOf(key), key);
+  await refuseErasedTree(client, cancelTreeOf(key), () => erasedFencedOf(key));
 }
 
 /**
  * The same read for a write that has no effect key (a checkpoint, a pending write): the refusal is the one the core's
- * stores give, `scopeKey` "write", the tree's root as its lease, naming the writer and never a value.
+ * stores give (`erasedWriteOf`, agbossjs/agboss#1599), naming the writer and never a value.
  */
 export function checkTreeNotErased(client: PoolClient, tree: Tree, writer: string): Promise<void> {
-  return refuseErasedTree(client, tree, {
-    scopeKey: "write",
-    tenantId: tree.tenantId,
-    leaseExecutionId: tree.rootExecutionId,
-    rootExecutionId: tree.rootExecutionId,
-    token: 0,
-    name: writer,
-  });
+  return refuseErasedTree(client, tree, () => erasedWriteOf(tree, writer));
 }
 
 async function refuseErasedTree(
   client: PoolClient,
   tree: Tree,
-  refusal: CancelFencedKey,
+  refusal: () => Error,
 ): Promise<void> {
   await seedFence(client, tree);
   // the fence row was seeded above: it is there to be read
   const row = await firstRowOf(client, ERASED, [tree.tenantId, tree.rootExecutionId]);
-  if (ErasedRow.parse(row).is_erased) throw erasedFencedOf(refusal);
+  if (ErasedRow.parse(row).is_erased) throw refusal();
 }
