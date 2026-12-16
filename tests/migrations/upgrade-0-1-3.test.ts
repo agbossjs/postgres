@@ -1,7 +1,11 @@
 import { StoreClock, StoreTimeSource } from "@agboss/core";
 import { VirtualClock } from "@agboss/core/testing";
 import { describe, expect, it } from "vitest";
-import { migratePostgres, PostgresExecutionLeaseRepository } from "../../src/index.js";
+import {
+  migratePostgres,
+  PostgresExecutionLeaseRepository,
+  PostgresLiveLeasesError,
+} from "../../src/index.js";
 import { migrationsIn } from "../../src/migrations/files.js";
 import { migrateWith } from "../../src/migrations/migrate.js";
 import { TestApplicationContext } from "../support/application-context.js";
@@ -94,6 +98,27 @@ describe("upgrading a 0.1.2 database to 0.1.3", () => {
       transition: { tenantId: "t", threadId: "th", actor: "ops", reason: "steer s-1" },
     });
     expect((await leases.pendingSteerOf(tree))?.steerId).toBe("s-1");
+  });
+
+  it("an instance of 0.1.2 still holding a lease: the upgrade is refused, 0002 not applied (ADR-0034)", async () => {
+    // the database's only applied migration is its newest: a run over it is an upgrade, its leases guarded
+    const url = await freshSchema();
+    await migrateWith({ url }, migrationsIn(migrationsFolder(ONLY_BASELINE)));
+    await onSchema(
+      url,
+      `INSERT INTO agboss_execution_leases
+         (tenant_id, root_execution_id, holder_instance_id, token, expires_at, released, finished, superseded)
+       VALUES ('default', 'run-1', 'pod-0-1-2', 1, clock_timestamp() + interval '1 hour', false, false, false)`,
+    );
+
+    const error = await migratePostgres({ url }).then(
+      () => undefined,
+      (reason: unknown) => reason,
+    );
+
+    expect(error).toBeInstanceOf(PostgresLiveLeasesError);
+    expect(error).toMatchObject({ count: 1, holders: ["pod-0-1-2"] });
+    expect(await historyOf(url)).toEqual(["1:baseline_0_1_2"]);
   });
 
   it("0002 reruns on a database that already has it (every statement IF NOT EXISTS)", async () => {
