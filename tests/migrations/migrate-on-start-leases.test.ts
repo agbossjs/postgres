@@ -253,6 +253,8 @@ describe("#1104: the wait polls only while a lease is live", () => {
 class OldInstance {
   readonly connection: PostgresConnection;
   #renewal: NodeJS.Timeout | undefined;
+  /** The renewals in flight, one after another: stop() awaits the last before it closes the pool. */
+  #renewed: Promise<unknown> = Promise.resolve();
 
   constructor(
     url: string,
@@ -271,12 +273,18 @@ class OldInstance {
     );
     const held = await leases.acquire("default", "run-1", seconds(2));
     if (held === undefined) throw new Error("the old instance must take the lease");
-    this.#renewal = setInterval(() => void leases.renew(held, seconds(2)), 200);
+    this.#renewal = setInterval(() => {
+      this.#renewed = this.#renewed.then(() => leases.renew(held, seconds(2)));
+    }, 200);
   }
 
-  /** The instance stops: it renews no more (its last lease lapses on the database's clock). */
+  /**
+   * The instance stops: it renews no more (its last lease lapses on the database's clock). A renewal
+   * already sent finishes first — closing the pool under it would cut its COMMIT (OutcomeUnknown).
+   */
   async stop(): Promise<void> {
     clearInterval(this.#renewal);
+    await this.#renewed;
     await this.connection.onDestroy();
   }
 }
