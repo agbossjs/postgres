@@ -8,6 +8,58 @@ tested against the `@agboss/core@X.Y.Z` on npm. Before 1.0 a minor release may b
 exact public surface is `api/postgres.api.md`. Issue numbers are agbossjs/agboss's, pull requests
 this repository's.
 
+## [0.1.3] — 2026-12-17
+
+### Changed
+
+- **The checkpoint saver extends the core's `BaseCheckpointSaver`** (agbossjs/agboss#1553, agbossjs/postgres#154): every
+  checkpoint type comes from `@agboss/core/stores`, and `@langchain/core` / `@langchain/langgraph-checkpoint` are no
+  longer peer dependencies — one `BaseCheckpointSaver` class in an application. `@agboss/core` peer `^0.1.3`.
+- **The core's store kit instead of restated copies** (agbossjs/agboss#1599): a late write into an erased tree is refused by the core's `erasedWriteOf`, the special write channels' indexes are the core's `WRITES_IDX_MAP`, and `PostgresCheckpointSaver` declares `implements LatestByStepCheckpointSaver`. No behaviour changes.
+
+### Added
+
+- **A polled answer names who gave it** (agbossjs/agboss#1520, agbossjs/postgres#154):
+  `resolveOnPollByTenantIdAndPauseId(…, actor?)` keeps the actor under the actor write guard and in the row's
+  `actor_ids`; `PauseFilter.pauseId` finds a pause by its id across tenants on the new index
+  `agboss_pauses_by_pause_id` (migration `0002_0_1_3_steer_fence`).
+- **An operator's pending directive on PostgreSQL** (agbossjs/agboss#1529, agbossjs/postgres#154): `pending_steer` on
+  `agboss_tree_fences` (migration `0002_0_1_3_steer_fence`, run `agboss migrate db` or `agboss-postgres migrate` on a
+  0.1.2 database), `recordSteer` / `pendingSteerOf` / `claimSteer` / `clearSteer` on the lease store — the refusals
+  (erased, erasure in phase 1, cancel or stop, the framework's hold) under the fence row's lock in one transaction with
+  the `steer` status row, a steer that seeds the row keeping its owner and thread — cleared by phase 2 of an erasure, and
+  the execution history's `steers[]` merged by id under the row's lock and kept by a save and a compaction, with their
+  actors' ids kept in the GIN-indexed `actor_ids` across a save that does not carry them, so an anonymisation finds them.
+- **`@agboss/postgres/rag`: an opt-in hybrid knowledge base on PostgreSQL** (agbossjs/agboss#1533, #1551,
+  agbossjs/postgres#153). `PostgresHybridRagSource` serves full-text search (`tsvector`, `ts_rank_cd`) and pgvector HNSW
+  cosine similarity from one chunk table, fused natively in one CTE by RRF or a weighted sum exactly as the core's
+  `fuseRetrievals` (`static capabilities`: full-text, cosine up to 4000 dimensions — a `halfvec` index past 2000 —,
+  `rrf` and `weighted`, a metadata filter). Every arm is keyed on (corpus, tenant, scope id) byte-wise; ids are
+  `${source}#${chunkIndex}`; `index()` embeds only the chunks whose text changed (an unchanged re-index costs `$0`);
+  `deleteScope` erases one scope or every scope of a tenant by an index range, never the shared corpus. The schema is
+  opt-in: `migratePostgresRag` or `agboss-postgres migrate --rag --dimensions <n>`, or the source's start under
+  `SchemaSetup.MigrateOnStart`; the store migrations never need the `vector` extension
+  (`PostgresVectorExtensionMissingError` names its absence).
+- **A cancel bound to a hold epoch** (agbossjs/agboss#1552, agbossjs/postgres#154): `requestCancel(tree, transition?,
+  { expectedHoldEpoch })` answers whether the mark is set; bound, it marks only while — under the fence row's lock — the
+  tree is held at exactly that epoch with no lift latched, and otherwise writes nothing (no seed row, no mark, no
+  history row).
+
+### Fixed
+
+- **A reclaim racing a tree's first pause keeps its new token fenced** (agbossjs/agboss#1336, agbossjs/postgres#154): when
+  the tree had no fence row yet, a `reclaim` (or a cluster sync that is one) committing while an `Immediate` pause or a
+  framework hold was still seeding the row inherited no fence, and the pause had read the old token — the reclaimed
+  holder could write through the pause. The reclaim now seeds the row first, waiting for the pause, then reads its mark.
+  No migration.
+- **An erased tree takes no mark** (agbossjs/agboss#1604, #1471 decision 25): once `markErased` set a tree's `erased_at`,
+  `requestPause`, `requestCancel`, `requestStop`, `unpause`, `raiseFrameworkHold`, `latchHoldLift`, `clearFrameworkHold`
+  and `clearSteer` are refused with `ExecutionError.Erased` naming the writer, nothing written — no mark, no reason, no
+  history row. The check is the first statement of each write's transaction, on the fence row locked `FOR UPDATE`, so a
+  write racing the erasure either is waited for and cleared, or reads the tombstone. `markErased` also clears the
+  framework's hold (`hold_reason`, `hold_build`, `held_at`, `lift_at`; `hold_epoch` and the fence stay) in its one
+  statement, a repeat included. No migration.
+
 ## [0.1.2] — 2026-12-10
 
 ### Changed — breaking
