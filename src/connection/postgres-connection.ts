@@ -65,6 +65,14 @@ const selfOf = (connection: PostgresConnection): PostgresConnection =>
   (Reflect.get(connection, SELF) as PostgresConnection | undefined) ?? connection;
 
 /**
+ * How the connection's start sets the schema up (agbossjs/postgres#153): an opt-in schema of a component that is not a
+ * store (the RAG table of `@agboss/postgres/rag`) follows the same choice — the package's plumbing, not exported.
+ */
+export function schemaSetupOf(connection: PostgresConnection): SchemaSetup {
+  return SETTINGS.get(selfOf(connection))?.schemaSetup ?? SchemaSetup.Check;
+}
+
+/**
  * A `LISTEN` on `channel` over a connection of its own, outside `connection`'s pool
  * (agbossjs/agboss#777): what a store's watch is made of — the package's plumbing, not exported
  * (agbossjs/agboss#891). Rejects when its first connection fails.

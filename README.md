@@ -482,6 +482,54 @@ Job, so a pod never waits on another's migration at start and needs no right to 
 | `0002_0_1_3_steer_fence` | the 0.1.3 train (agbossjs/postgres#154): `pending_steer jsonb` on `agboss_tree_fences` (an operator's pending directive, agbossjs/agboss#1529; cleared by phase 2 of an erasure) and `agboss_pauses_by_pause_id` (a pause found by its id across tenants, agbossjs/agboss#1520). Both additive: a 0.1.2 instance still running is unaffected.                                                                                          |
 | LangGraph                | `checkpoints`, `checkpoint_blobs`, `checkpoint_writes`, `checkpoint_migrations`                                                                                                                                                                                                                                                                                                                                                        |
 
+## Knowledge bases: `@agboss/postgres/rag` (agbossjs/postgres#153)
+
+An opt-in hybrid knowledge base on the same database: `PostgresHybridRagSource` keeps a `@Rag`'s passages in one
+chunk table and answers by words (`tsvector`, `ts_rank_cd`), by meaning (pgvector HNSW, cosine) or both, fused in one
+query by reciprocal rank fusion or a weighted sum — exactly as the core's `fuseRetrievals`. Importing
+`@agboss/postgres` alone never needs pgvector; the RAG's schema is made only when you ask for it.
+
+```ts
+import { Rag, RagScope } from "@agboss/core/rag";
+import { PostgresConnection } from "@agboss/postgres";
+import { PostgresHybridRagSource } from "@agboss/postgres/rag";
+
+@Rag({
+  name: "docs",
+  description: "The product's documentation",
+  scope: RagScope.Tenant,
+  topK: 5,
+  retrieval: {
+    mode: "hybrid",
+    dense: { embeddingModel: "text-embedding-3-small", dimensions: 1536 },
+  },
+  deps: [PostgresConnection],
+})
+export class Docs extends PostgresHybridRagSource {
+  constructor(connection: PostgresConnection) {
+    super(connection, { dimensions: 1536, directory: "docs" });
+  }
+}
+```
+
+- **Schema** — `npx agboss-postgres migrate --rag --dimensions 1536 [--table <name>] [--text-search-config <name>]`
+  (a Kubernetes init Job), `migratePostgresRag({ url, dimensions })`, or the source's start under
+  `SchemaSetup.MigrateOnStart`; under `SchemaSetup.Check` (the default) a missing table is `PostgresRagSchemaError`.
+  The server must ship pgvector (`pgvector/pgvector:pg16`, a managed PostgreSQL with `vector`), else
+  `PostgresVectorExtensionMissingError`. Up to 2000 dimensions the HNSW index is on the `vector`, up to 4000 on its
+  `halfvec` cast (3072-dimension models index too); more is `PostgresInvalidDimensionsError`.
+- **Scopes** — every statement, each arm of a hybrid one, is keyed on (corpus, tenant, scope id), compared byte-wise
+  (`COLLATE "C"`); the shared corpus is its own key. Passage ids are `${source}#${chunkIndex}`, so a
+  `RetrievalExpectation`'s `requiredDocIds` name the same chunks as on `SqliteFtsRagSource`.
+- **Indexing** — `agboss rag index` reads the scope's Markdown from `directory` (one folder, or a function of the
+  scope's whole key; override `documentsOf` to read elsewhere), cuts it into chunks and embeds only the chunks whose
+  text changed (SHA-256): an unchanged re-index makes no embedding call. A build is one transaction.
+- **Erasure** — `deleteScope` deletes one scope's passages, or every scope of a tenant, vectors included, by an index
+  range; the shared corpus is never erased. `static dataMap` declares the table.
+- **Tuning** — `@Rag({ retrieval: { mode: "hybrid", fusion: { strategy: "rrf", k, weights } } })` or
+  `{ strategy: "weighted", weights, normalization }`; `candidatesPerArm` is each arm's depth. The table's
+  `textSearchConfig` (default `simple`, safe for every language) is the only lexical language it answers.
+
 ## Pauses (agbossjs/agboss#1307)
 
 A pause is one row of `agboss_pauses`: the record as `jsonb`, and the columns its queries filter on
