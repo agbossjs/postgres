@@ -68,7 +68,7 @@ jobs:
       # agbossjs/postgres#153: the rag shard's tests run on pgvector
       AGBOSS_POSTGRES_VECTOR_TEST_URL: postgres://postgres:pw@localhost:5433/postgres
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Resolve the pinned framework
         id: pin
@@ -78,13 +78,13 @@ jobs:
 
       - name: Check out agbossjs/agboss at the pinned SHA
         if: steps.pin.outputs.source != 'registry'
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
           repository: agbossjs/agboss
           ref: ${{ steps.pin.outputs.sha }}
           path: .agboss-source
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
           node-version-file: .nvmrc
           cache: npm
@@ -113,7 +113,7 @@ jobs:
         run: node scripts/stryker-timeouts.mjs --rerun reports/mutation/${{ matrix.shard }}.json
 
       - if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: mutation-report-${{ matrix.shard }}
           path: reports/mutation/
