@@ -9,7 +9,7 @@
 What that gives an application:
 
 - **Takeover.** A pod that dies mid-run is taken over by another from its last checkpoint.
-- **Queued children.** Children queued with `ChildPlacement.AnyInstance` are claimed by any instance, each exactly once.
+- **Queued children.** Children queued with `ChildPlacement.AnyWorker` are claimed by any instance, each exactly once.
 - **Pauses.** A pause made on one instance is resumed on another.
 - **Shared limits.** Budgets, provider rate limits, the execution history and mesh request deduplication are shared: a tenant's $10 day is $10 across every pod.
 - **Calls that leave the system.** A payment is recorded before it is sent and reconciled, never sent again blindly, when the pod that sent it dies or freezes mid-call.
@@ -18,12 +18,14 @@ Each of these is proven by two real `node` processes on one database (see [How i
 
 ## What changed in @agboss/postgres 0.1.3?
 
-`@agboss/postgres` 0.1.3 adds an opt-in hybrid knowledge base, `@agboss/postgres/rag`, and moves onto `@agboss/core` 0.1.3 from npm, with one new migration, `0002_0_1_3_steer_fence`. The full list is in the [CHANGELOG](https://github.com/agbossjs/postgres/blob/postgres-v0.1.3/CHANGELOG.md).
+`@agboss/postgres` 0.1.3 adds an opt-in hybrid knowledge base, `@agboss/postgres/rag`, and moves onto `@agboss/core` 0.1.3 from npm, with one new migration, `0002_0_1_3_steer_fence`. **Upgrading from 0.1.2 needs that migration:** stop every 0.1.2 instance, run `npx agboss-postgres migrate` (or `agboss migrate db`), then start 0.1.3. Under the default `SchemaSetup.Check` an unmigrated database fails the start with `PostgresSchemaMissingError`. The full list is in the [CHANGELOG](https://github.com/agbossjs/postgres/blob/postgres-v0.1.3/CHANGELOG.md).
 
 - **Knowledge base** (agbossjs/postgres#153): `PostgresHybridRagSource` — full-text and pgvector search in one table. It needs the `vector` extension, which only this entry needs; see [Does the knowledge base need pgvector?](#does-the-knowledge-base-need-pgvector).
 - **Migration `0002_0_1_3_steer_fence`** (agbossjs/postgres#154): `pending_steer` on `agboss_tree_fences` (an operator's pending directive) and the index `agboss_pauses_by_pause_id`. A 0.1.2 database applies this one file alone.
 - **Checkpoint saver:** `PostgresCheckpointSaver` extends the core's `BaseCheckpointSaver`; `@langchain/core` and `@langchain/langgraph-checkpoint` are no longer peer dependencies.
-- **Marks and cancels:** an erased tree takes no mark, a cancel can be bound to a hold epoch, and a reclaim racing a tree's first pause keeps its new token fenced.
+- **Steer:** the lease store keeps an operator's pending directive: `recordSteer`, `pendingSteerOf`, `claimSteer` and `clearSteer`.
+- **Pauses:** `resolveOnPollByTenantIdAndPauseId(…, actor?)` records who answered a polled pause, and `PauseFilter.pauseId` finds a pause by its id across tenants.
+- **Marks and cancels:** an erased tree takes no mark, `requestCancel(tree, transition?, { expectedHoldEpoch })` now answers a boolean (whether the mark is set) and can be bound to a hold epoch, and a reclaim racing a tree's first pause keeps its new token fenced.
 
 ## How do I install @agboss/postgres?
 
@@ -37,7 +39,7 @@ The package has two entries: `@agboss/postgres` (the stores, the driver and the 
 
 ## How do I name the database for an application?
 
-An application names its storage with `@DatabaseStorage` and `PostgresDriver`, which brings `PostgresConnection` and every store of the package. Its options are read once when the application starts: the URL is a `secret(…)`, never printed, and every duration is a `Milliseconds`. That is the only source of the connection: the application's environment is not read (agbossjs/agboss#1324), and a store class listed in `providers` beside a storage is `[storage.providers-conflict]`.
+An application on `@agboss/postgres` names its storage with `@DatabaseStorage` and `PostgresDriver`, which brings `PostgresConnection` and every store of the package. Its options are read once when the application starts: the URL is a `secret(…)`, never printed, and every duration is a `Milliseconds`. That is the only source of the connection: the application's environment is not read (agbossjs/agboss#1324), and a store class listed in `providers` beside a storage is `[storage.providers-conflict]`.
 
 ```ts
 import { DatabaseStorage, secret } from "@agboss/core";
@@ -103,7 +105,7 @@ The database's clock decides when a lease ends (agbossjs/agboss#533). Every stat
 
 ### Why must the lease, fenced-effect and outbound-call stores share one backend?
 
-`PostgresExecutionLeaseRepository`, `PostgresFencedEffectRepository` and `PostgresOutboundCallRepository` declare `static store = { backend: "postgres" }` (agbossjs/agboss#526, #825). A fenced effect or an outbound call checks its lease in its own transaction, so assembly requires its store and the application's lease store to declare the same backend.
+In `@agboss/postgres`, `PostgresExecutionLeaseRepository`, `PostgresFencedEffectRepository` and `PostgresOutboundCallRepository` declare `static store = { backend: "postgres" }` (agbossjs/agboss#526, #825). A fenced effect or an outbound call checks its lease in its own transaction, so assembly requires its store and the application's lease store to declare the same backend.
 
 - The driver brings the three together. A mixed layout — PostgreSQL leases with in-memory or SQLite fenced effects or outbound calls, or PostgreSQL fencing stores with any other lease store — fails with `[application.store-backend-mismatch]`, naming both stores and both backends.
 - A subclass inherits `"postgres"`; one on another database declares `"postgres:<database>"` on all three.
@@ -144,7 +146,7 @@ const outcome = await idempotency.runOnce({
 
 ### How do I send a call that leaves the system exactly once?
 
-`Idempotency.sendOnce` (agbossjs/agboss#505, #1317), served by `PostgresOutboundCallRepository`, records an intent in `agboss_outbound_calls` before the request goes out and settles it after. An intent left pending — the pod died or froze mid-call — is recovered by whichever pod runs the step next (`recovery`), never sent again blindly.
+`Idempotency.sendOnce` (agbossjs/agboss#505, #1317), served by `@agboss/postgres`'s `PostgresOutboundCallRepository`, records an intent in `agboss_outbound_calls` before the request goes out and settles it after. An intent left pending — the pod died or froze mid-call — is recovered by whichever pod runs the step next (`recovery`), never sent again blindly.
 
 <!-- snippet-context
 import { Idempotency, OutboundRecovery, Reconciliation } from "@agboss/core";
@@ -179,7 +181,7 @@ const { result } = await idempotency.sendOnce({
 ```
 
 - The driver brings `PostgresOutboundCallRepository` with the `PostgresExecutionLeaseRepository` it reads. `PostgresConnection` need not be listed — the storage provides it (agbossjs/agboss#526); inject it only in a component of yours.
-- Under a business key, a pending intent found under another execution's lease asks `leaseStateOf`: a live lease is a call in flight (`OutboundCallInFlightError`).
+- Under a business key, a pending intent found under another execution's lease asks `leaseStateOf`: a live lease is a call in flight (`OutboundCallError.InFlight`, code `outbound-call.in-flight`).
 - An expired lease is closed by that check, in the same transaction — released and marked `superseded`, so its holder can neither renew it nor write under it again, and the next take of its tree names it (`takenOverFrom`). The call is then reconciled (`lease-superseded` in the audit log, with the closed lease).
 
 An attempt's times are the database's (agbossjs/agboss#658):
@@ -219,7 +221,7 @@ const [takeover] = await app.auditLogOf({ tenantId: "default", rootExecutionId }
 | `schemaSetup`                       | `SchemaSetup`      | `SchemaSetup.Check`                             | what the start does with the schema (see the migrations below)               |
 
 - An application with no `@DatabaseStorage` of `PostgresDriver` that starts a PostgreSQL store fails the start with `PostgresSettingsError`, naming the storage to declare, before anything connects.
-- A value out of range (a pool size of 0, a schema that is no identifier) fails the same way, naming the option, never the URL.
+- A value out of range (a pool size under 1, a schema that is no identifier, a timeout outside its bounds) fails the same way, never printing the URL. A schema or timeout message names the option; a pool size under 1 is reported with the settings validator's own text ("Too small: expected number to be >=1").
 - `allowLiveLeases` is the migrate command's flag, or a field of a settings object (`new PostgresConnection({ url, schemaSetup, allowLiveLeases: true })`).
 
 ### Does a connection ever wait forever?
@@ -297,14 +299,14 @@ npx agboss-postgres migrate --schema desk   # the database: POSTGRES_URL from th
 ```
 
 ```text
-applied 0001_baseline_0_1_2 (public)
-applied 0002_0_1_3_steer_fence (public)
+applied 0001_baseline_0_1_2 (desk)
+applied 0002_0_1_3_steer_fence (desk)
 ```
 
-- A second run prints `nothing to apply: public is at migration 2`; a 0.1.2 database applies `0002_0_1_3_steer_fence` alone.
+- A second run prints `nothing to apply: desk is at migration 2`; a 0.1.2 database applies `0002_0_1_3_steer_fence` alone.
 - The index behind `latestByStep` (`agboss_checkpoints_latest_by_step`: a thread's newest checkpoint by step) is created with the table, by the baseline migration.
 - Exit codes: `0` done, `1` the run failed (the reason on stderr, any password in it masked), `2` a usage error. A failed run (`agboss-postgres: the migration failed — <reason>`) leaves the schema not fully migrated: fix the cause and run again.
-- The command reads `POSTGRES_URL`. `--url <url>` overrides it, but puts the URL — its password included — in the process list and the shell history, so prefer the variable. `DATABASE_URL` (the name before agbossjs/agboss#891) is still read when `POSTGRES_URL` is unset, for this release only.
+- The command reads `POSTGRES_URL`. `--url <url>` overrides it, but puts the URL — its password included — in the process list and the shell history, so prefer the variable. `DATABASE_URL` (the name before agbossjs/agboss#891) is still read as a fallback when `POSTGRES_URL` is unset.
 
 **Or in code**, from a script of your own:
 
@@ -317,7 +319,7 @@ declare const signal: AbortSignal;
 import { migratePostgres } from "@agboss/postgres";
 
 const report = await migratePostgres({ url, schema: "desk", signal });
-// { schema: "desk", applied: [{ version: 12, name: "mesh_requests" }], version: 12 }
+// on a fresh schema: { schema: "desk", applied: [{ version: 1, name: "baseline_0_1_2" }, { version: 2, name: "0_1_3_steer_fence" }], version: 2 }
 ```
 
 ### How do I upgrade across a schema change?
@@ -332,7 +334,7 @@ An old instance that keeps running after the migration writes rows in the old sh
 
 #### What does migrate check before it changes a live deployment?
 
-When migrations are pending and the schema is already migrated (not the first run), `agboss-postgres migrate` looks for execution leases live on the **database's clock** — not released, finished or superseded, expiring after `clock_timestamp()`. If one exists it applies nothing and fails with `PostgresLiveLeasesError` (`code: "postgres.live-leases"`, exit code 1): the live-lease count and up to five holder instance ids are in the message and on the error (`count`, `holders`). Stop the old instances and run again, or override it on purpose:
+When migrations are pending and the schema is already migrated (not the first run), the `agboss-postgres migrate` command of `@agboss/postgres` looks for execution leases live on the **database's clock** — not released, finished or superseded, expiring after `clock_timestamp()`. If one exists it applies nothing and fails with `PostgresLiveLeasesError` (`code: "postgres.live-leases"`, exit code 1): the live-lease count and up to five holder instance ids are in the message and on the error (`count`, `holders`). Stop the old instances and run again, or override it on purpose:
 
 ```sh
 npx agboss-postgres migrate --allow-live-leases     # in code: migratePostgres({ url, allowLiveLeases: true })
@@ -340,7 +342,7 @@ npx agboss-postgres migrate --allow-live-leases     # in code: migratePostgres({
 
 - A run with nothing to apply (`applied` equals the package's newest) is a no-op that exits `0` even with live leases, so a re-run over a healthy deployment is safe.
 - An **idle** old instance holds no lease — a pod between executions is invisible to the check — so a clean check is not proof that every old pod is gone: stop them first, do not rely on the check.
-- A start with `SchemaSetup.MigrateOnStart` is held to the same rule: with migrations pending on an already-migrated schema it waits for live leases to lapse (twice the longest lease the database shows, so a longer lease duration than the default 30 s is waited for too: at least a minute, at most ten, polled each second on the database's clock). If one is still live it fails to start with `PostgresLiveLeasesError`: stop the old pods first. Nothing pending, no look: a normal restart is unaffected.
+- A start with `SchemaSetup.MigrateOnStart` is held to the same rule: with migrations pending on an already-migrated schema it waits for live leases to lapse: twice the longest time any live lease has left, so a longer lease duration than the default 30 s is waited for too, but at least a minute and at most ten, polled each second on the database's clock. If one is still live it fails to start with `PostgresLiveLeasesError`: stop the old pods first. Nothing pending, no look: a normal restart is unaffected.
 - `allowLiveLeases: true` in the connection's settings (`new PostgresConnection({ url, schemaSetup, allowLiveLeases: true })`), or `agboss migrate db --allow-live-leases`, migrates over live leases, for an operator who accepts the risk.
 
 #### How do I run the migration in Kubernetes?
@@ -379,7 +381,7 @@ A Helm `pre-upgrade` hook or an Argo CD `PreSync` Job runs while the old pods st
 
 ### What does the application's start do with the schema?
 
-At `onInit`, `PostgresConnection` compares the database with the package, and the driver's `schemaSetup` (the core's `SchemaSetup`, shared with `@agboss/mongodb`; agbossjs/agboss#891) decides what happens. The default, `SchemaSetup.Check`, never changes the schema; `SchemaSetup.MigrateOnStart` migrates it.
+At `onInit`, `PostgresConnection` of `@agboss/postgres` compares the database with the package, and the driver's `schemaSetup` (the core's `SchemaSetup`, shared with `@agboss/mongodb`; agbossjs/agboss#891) decides what happens. The default, `SchemaSetup.Check`, never changes the schema; `SchemaSetup.MigrateOnStart` migrates it.
 
 | The database is…   | `SchemaSetup.MigrateOnStart`                                            | `SchemaSetup.Check` (the default)                               |
 | ------------------ | ----------------------------------------------------------------------- | --------------------------------------------------------------- |
@@ -397,10 +399,10 @@ A start that fails here ends the pool before it rejects: no connection is left o
 
 `@agboss/postgres` 0.1.3 ships two migration files in [`migrations/`](https://github.com/agbossjs/postgres/tree/postgres-v0.1.3/migrations): the 0.1.2 baseline and one additive file for 0.1.3. Each store train that changes a table adds the next numbered file when the train is cut.
 
-| Migration                | What it makes                                                                                                                                                                                                                                                                                                                                 |
-| ------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `0001_baseline_0_1_2`    | the whole schema of the stores: the leases and tree fences, records, trees, pauses and notices, queue, fenced effects, outbound calls, audit log, cost ledger, history, rate limits, mesh requests, A2A tasks and direct messages, builds, erasure state, actors' rewrites and the checkpoint tables; no 0.1.1 database is migrated.          |
-| `0002_0_1_3_steer_fence` | the 0.1.3 train (agbossjs/postgres#154): `pending_steer jsonb` on `agboss_tree_fences` (an operator's pending directive, agbossjs/agboss#1529; cleared by phase 2 of an erasure) and `agboss_pauses_by_pause_id` (a pause found by its id across tenants, agbossjs/agboss#1520). Both additive: a 0.1.2 instance still running is unaffected. |
+| Migration                | What it makes                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
+| ------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `0001_baseline_0_1_2`    | the whole schema of the stores: the leases and tree fences, records, trees, pauses and notices, queue, fenced effects, outbound calls, audit log, cost ledger, history, rate limits, mesh requests, A2A tasks and direct messages, builds, erasure state, actors' rewrites and the checkpoint tables; no 0.1.1 database is migrated.                                                                                                                                        |
+| `0002_0_1_3_steer_fence` | the 0.1.3 train (agbossjs/postgres#154): `pending_steer jsonb` on `agboss_tree_fences` (an operator's pending directive, agbossjs/agboss#1529; cleared by phase 2 of an erasure) and `agboss_pauses_by_pause_id` (a pause found by its id across tenants, agbossjs/agboss#1520). Both are additive, but there is no rolling upgrade: stop every 0.1.2 instance before migrating (see [How do I upgrade across a schema change?](#how-do-i-upgrade-across-a-schema-change)). |
 
 No migration file names the `vector` extension or a vector type: the store schema never needs pgvector (checked by [`no-pgvector-stores.test.ts`](https://github.com/agbossjs/postgres/blob/postgres-v0.1.3/tests/migrations/no-pgvector-stores.test.ts)).
 
@@ -443,7 +445,7 @@ Yes, `@agboss/postgres/rag` needs the pgvector `vector` extension; the stores of
 
 ### How do I create the knowledge base's schema?
 
-Run `npx agboss-postgres migrate --rag --dimensions 1536` (add `[--table <name>]` and `[--text-search-config <name>]` if needed), for example as a Kubernetes init Job. It creates the `vector` extension when the server has it, then the chunk table and its full-text, tenant and HNSW indexes, idempotently, under an advisory lock. The same is `migratePostgresRag({ url, dimensions })` in code.
+To create the schema of `@agboss/postgres/rag`, run `npx agboss-postgres migrate --rag --dimensions 1536` (add `[--table <name>]` and `[--text-search-config <name>]` if needed), for example as a Kubernetes init Job. It creates the `vector` extension when the server has it, then the chunk table and its full-text, tenant and HNSW indexes, idempotently, under an advisory lock. The same is `migratePostgresRag({ url, dimensions })` in code.
 
 - The table is `agboss_rag_chunks` unless `--table` (or `tableName`) says otherwise; a table or configuration name is a lowercase identifier of at most 48 characters.
 - The table is made for one vector length and one text search configuration. A table made for another shape is `PostgresRagSchemaError`: a vector length is never changed in place, migrate a new table.
@@ -451,7 +453,7 @@ Run `npx agboss-postgres migrate --rag --dimensions 1536` (add `[--table <name>]
 
 ### How does the knowledge base keep each tenant's passages apart?
 
-Every statement of `PostgresHybridRagSource`, each arm of a hybrid one, is keyed on (corpus, tenant, scope id), compared byte-wise (`COLLATE "C"`), so a scope never sees another's passages; the shared corpus is its own key (empty tenant and scope). Several `@Rag`s share one table under their own corpus name (default: the class's name).
+Every statement of `@agboss/postgres/rag`'s `PostgresHybridRagSource`, each arm of a hybrid one, is keyed on (corpus, tenant, scope id), compared byte-wise (`COLLATE "C"`), so a scope never sees another's passages; the shared corpus is its own key (empty tenant and scope). Several `@Rag`s share one table under their own corpus name (default: the class's name).
 
 - Passage ids are `${source}#${chunkIndex}`, so a `RetrievalExpectation`'s `requiredDocIds` name the same chunks as on `SqliteFtsRagSource`.
 - A scope names its tenant and its id (both non-empty), or neither (the shared corpus); one part alone is a `TypeError`.
@@ -459,15 +461,15 @@ Every statement of `PostgresHybridRagSource`, each arm of a hybrid one, is keyed
 
 ### How do I index documents into the knowledge base?
 
-`agboss rag index` reads the scope's Markdown from `directory` (one folder, or a function of the scope's whole key; override `documentsOf` to read elsewhere), cuts it into chunks of at most 800 characters (`maxChunkLength`) and embeds only the chunks whose text changed (SHA-256) through the pipeline's `embedDocuments`. An unchanged re-index makes no embedding call and reports `$0`. A build is one transaction.
+Indexing a `PostgresHybridRagSource` of `@agboss/postgres/rag` (`agboss rag index`) reads the scope's Markdown from `directory` (one folder, or a function of the scope's whole key; override `documentsOf` to read elsewhere), cuts it into chunks of at most 800 characters (`maxChunkLength`) and embeds only the chunks whose text changed (SHA-256) through the pipeline's `embedDocuments`. An unchanged re-index makes no embedding call and reports `$0`. A build is one transaction.
 
 ### How do I erase a scope from the knowledge base?
 
-`deleteScope` of `PostgresHybridRagSource` deletes one scope's passages, or every scope of a tenant, vectors included, by an index range. The shared corpus is never erased. `static dataMap` declares the table for the core's `eraseData`.
+`deleteScope` of `@agboss/postgres/rag`'s `PostgresHybridRagSource` deletes one scope's passages, or every scope of a tenant, vectors included, by an index range. The shared corpus is never erased. `static dataMap` declares the table for the core's `eraseData`.
 
 ### How do I tune the fusion of words and meaning?
 
-Set it on the `@Rag`: `retrieval: { mode: "hybrid", fusion: { strategy: "rrf", k, weights } }` or `{ strategy: "weighted", weights, normalization }`; `candidatesPerArm` is each arm's depth. Both strategies are computed natively, in one CTE, as the core's `fuseRetrievals` does (see [`rag-query.ts`](https://github.com/agbossjs/postgres/blob/postgres-v0.1.3/src/rag/rag-query.ts)).
+Fusion in `@agboss/postgres/rag` is set on the `@Rag`: `retrieval: { mode: "hybrid", fusion: { strategy: "rrf", k, weights } }` or `{ strategy: "weighted", weights, normalization }`; `candidatesPerArm` is each arm's depth. Both strategies are computed natively, in one CTE, as the core's `fuseRetrievals` does (see [`rag-query.ts`](https://github.com/agbossjs/postgres/blob/postgres-v0.1.3/src/rag/rag-query.ts)).
 
 ## How do pauses work on PostgreSQL?
 
@@ -484,7 +486,7 @@ A pause in `@agboss/postgres` (agbossjs/agboss#1307) is one row of `agboss_pause
 
 ### How does @agboss/postgres list pauses?
 
-`app.listPauses` calls `findPageByTenantId` and `findPageOfAllTenants` (the same filter and cursor, no tenant clause). They filter `statuses`, `target`, `expiresBefore`, `channel`, `assignee` (any member of a pool), `externalRef` and the pause's own id on the record's JSON, each on an index (`agboss_pauses_by_status`, `…_by_channel`, a GIN on the record's `assignees`, `…_by_external_ref`, `agboss_pauses_by_pause_id`).
+`app.listPauses` on `@agboss/postgres` calls `findPageByTenantId` and `findPageOfAllTenants` (the same filter and cursor, no tenant clause). They filter `statuses`, `target`, `expiresBefore`, `channel`, `assignee` (any member of a pool), `externalRef` and the pause's own id on the record's JSON, each on an index (`agboss_pauses_by_status`, `…_by_channel`, a GIN on the record's `assignees`, `…_by_external_ref`, `agboss_pauses_by_pause_id`).
 
 ### Which times and time zones do the pause stores use?
 
@@ -567,16 +569,16 @@ npm run test:faults      # the fault suite (below): ~20 min on the real clock; A
 
 ### What do the contract and process tests prove?
 
-They prove the guarantees across instances with two real `node` processes on one database, each with its own pool, driven by JSON lines on stdin and stdout; the processes share nothing but the database.
+The contract and process tests of `@agboss/postgres` prove its guarantees across instances with two real `node` processes on one database, each with its own pool, driven by JSON lines on stdin and stdout; the processes share nothing but the database.
 
 - **Contract suites** ([`store-conformance.test.ts`](https://github.com/agbossjs/postgres/blob/postgres-v0.1.3/tests/contracts/store-conformance.test.ts)) — one `storeConformance` of `@agboss/core/testing/contracts` (agbossjs/agboss#526) runs every store's published suite against the real database, two instances with two pools, and the store set's cases (the three fencing stores declare one backend). Nothing is left out.
 - **Backends at assembly** (`tests/processes/store-backends.test.ts`) — mixed layouts fail with `[application.store-backend-mismatch]`; the all-PostgreSQL layout assembles, and the layout on `PostgresDriver` starts.
 - **Two real processes** (`tests/processes/`) — the application of `tests/fixtures/` runs on the test's schema in each instance; a step that must stay busy waits at a gate in its own process's memory, opened by the test:
   - `takeover.test.ts` (AC1): A is killed with SIGKILL mid-step; B, started afterwards, takes the tree over and finishes it — the finished step is not run again — and `app.auditLogOf` on B shows the takeover with A as the previous holder. It uses the real `Clock` and the core's lease, 30 s and not a setting, so it waits for B's second recovery sweep: about 30 s.
-  - `child-queue.test.ts` (AC2): five `AnyInstance` children, one step slot per instance: A and B each hold one at the same time, and every child runs once (a few seconds).
+  - `child-queue.test.ts` (AC2): five `AnyWorker` children, one step slot per instance: A and B each hold one at the same time, and every child runs once (a few seconds).
   - `finished-child.test.ts` (agbossjs/agboss#520 AC1): A's worker asks for the lease of a child B runs; the ask is held in A's lease store by the core's published store hold points (`withHoldPoints(PostgresExecutionLeaseRepository)`, `@agboss/core/testing/faults`), A is frozen (SIGSTOP), B answers the child and finishes its lease, A is thawed (SIGCONT) and its ask goes on: A gets no lease, the child's row stays B's, finished, and the audit log has no takeover of it.
   - `pause-resume.test.ts` (AC3): a pause made on A is answered on B; the tool runs on B, once (a few seconds).
-  - `shared-budget.test.ts` (#483 AC1): a $5 call on A and one on B spend the tenant's $10 day; the next execution, on either process, is refused with `BudgetExceededError` before any call.
+  - `shared-budget.test.ts` (#483 AC1): a $5 call on A and one on B spend the tenant's $10 day; the next execution, on either process, is refused with `LimitError.Budget` before any call.
   - `shared-rate-limit.test.ts` (#483 AC2): four executions on A and B against a provider with `maxConcurrentCalls: 1`; the provider's calls, timed on the `Clock`, never overlap.
   - `history-export.test.ts` (#483 AC3): `agboss executions export --all-tenants`, run with B's environment, lists the executions run on A and on B.
   - `a2a-dedupe.test.ts` (agbossjs/agboss#824 AC1): one A2A message with one `messageId` sent to both processes at once starts exactly one execution; both answers name one task.
@@ -584,7 +586,7 @@ They prove the guarantees across instances with two real `node` processes on one
 
 ### What does the fault suite prove?
 
-The fault suite (`tests/faults/`, `npm run test:faults`, CI's `faults` job) is the core's `faultSuite` (agbossjs/agboss#484) on PostgreSQL: its fixture application in real `node` pods on one database, each pod through a TCP proxy of its own. Its scenarios kill (SIGKILL), stop (SIGTERM), freeze (SIGSTOP / SIGCONT) and cut pods off the database. After each it checks that every tree had one owner at a time, every child and every charge happened once, no hand-over undid anything and every tree finished.
+The fault suite of `@agboss/postgres` (`tests/faults/`, `npm run test:faults`, CI's `faults` job) is the core's `faultSuite` (agbossjs/agboss#484) on PostgreSQL: its fixture application in real `node` pods on one database, each pod through a TCP proxy of its own. Its scenarios kill (SIGKILL), stop (SIGTERM), freeze (SIGSTOP / SIGCONT) and cut pods off the database. After each it checks that every tree had one owner at a time, every child and every charge happened once, no hand-over undid anything and every tree finished.
 
 - `tests/faults/postgres.fault-stores.ts` is the store set every pod lists.
 - Every run is on the real clock (agbossjs/agboss#607): PostgreSQL decides a lease's expiry by `clock_timestamp()`, so a faster pod clock would test another lease than the core's (`tests/faults/postgres-target.ts` says why). CI splits the scenarios over three parallel jobs instead (`AGBOSS_FAULT_SHARD=k/3`, which the suite reads: `shard: "env"`).
@@ -593,7 +595,7 @@ The fault suite (`tests/faults/`, `npm run test:faults`, CI's `faults` job) is t
 
 ### Which other tests guard the schema and the races?
 
-`@agboss/postgres` also tests its migrations and its lock races against the real database, beyond the contract suites and the two-process tests above:
+`@agboss/postgres` also tests its migrations and its lock races against the real database, beyond the contract suites and the two-process tests above. The migration tests check that a second run changes nothing and that a 0.1.2 database upgrades with one file; the race tests run several connections against one row:
 
 - **Migrations** (`tests/migrations/`): a second run changes nothing (a schema dump compared), concurrent runs serialize, a changed file fails, too new / too old fail at start; `upgrade-0-1-3.test.ts` upgrades a 0.1.2 database, which applies `0002_0_1_3_steer_fence` alone, and `no-pgvector-stores.test.ts` shows the stores' migrations never need pgvector.
 - **Races** (`tests/stores/outbound-call.test.ts`, `fenced-effect.test.ts`, `execution-lease-finish.test.ts`) — beyond the contract's two instances: six connections racing on one business key, one intent and one expired lease, and a lease's finish and release against four acquires, fifteen rounds each — and a check-then-write port beside them that the same race catches. `execution-lease-finish-order.test.ts` runs the finish, the release and an acquire in each order, queued behind a row lock the test holds.

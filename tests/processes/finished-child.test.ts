@@ -1,6 +1,6 @@
 /**
  * AC1 (agbossjs/agboss#520) on PostgreSQL: two `node` processes, A and B. A's batch waits for its
- * two `AnyInstance` children; each instance claims one, at its gate. A's child ends, so A has a free
+ * two `AnyWorker` children; each instance claims one, at its gate. A's child ends, so A has a free
  * step slot, and A's worker asks the lease store for B's running child's lease (B's claim may be
  * stale): the ask is held in A's store
  * (`hold-acquire`), A is frozen (SIGSTOP), B answers the child and finishes its lease, A is thawed

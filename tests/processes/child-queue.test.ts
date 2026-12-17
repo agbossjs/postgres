@@ -1,5 +1,5 @@
 /**
- * AC2 (agbossjs/agboss#482): children queued with `ChildPlacement.AnyInstance` are claimed by
+ * AC2 (agbossjs/agboss#482): children queued with `ChildPlacement.AnyWorker` are claimed by
  * either instance — two `node` processes on one PostgreSQL — each child exactly once. Each
  * instance has one step slot and each child holds it at its process's gate, so A runs the child it
  * claimed at once, and B, started while the others wait in the queue, claims one at its start;
@@ -45,8 +45,8 @@ const queueOf = async (root: string): Promise<QueueRow[]> =>
 const rootEndsOf = (instance: Instance, root: string): readonly InstanceEvent[] =>
   eventsOf(instance, "end").filter((event) => event.executionId === root);
 
-describe("AC2: AnyInstance children across two processes", () => {
-  it("AC2: each AnyInstance child claimed once, and the caller of execute gets the finished output (agbossjs/agboss#516)", async () => {
+describe("AC2: AnyWorker children across two processes", () => {
+  it("AC2: each AnyWorker child claimed once, and the caller of execute gets the finished output (agbossjs/agboss#516)", async () => {
     const a = await launch(database.url());
     const batch = a.send("execute", {
       workflow: "batch",

@@ -31,7 +31,7 @@ import {
 
 /**
  * `ChildExecutionQueueRepository` on PostgreSQL (#333 PR 2, #482): one row per child queued with
- * `ChildPlacement.AnyInstance`. A claim is one `WITH first AS MATERIALIZED (SELECT … FOR UPDATE
+ * `ChildPlacement.AnyWorker`. A claim is one `WITH first AS MATERIALIZED (SELECT … FOR UPDATE
  * SKIP LOCKED LIMIT 1) UPDATE … FROM first`, so of two instances exactly one claims a child, a claim
  * marks exactly the child it answers, and neither waits on the other's; a
  * completion is one `UPDATE` matching this instance's running row. Times are the framework
