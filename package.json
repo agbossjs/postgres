@@ -1,7 +1,7 @@
 {
   "name": "@agboss/postgres",
   "version": "0.1.3",
-  "description": "PostgreSQL stores for AGBoss HarnessDSL: its guarantees under failure hold across application instances on one database — leases with fencing, fenced effects, shared budgets, the child queue, pauses, checkpoints and the audit log.",
+  "description": "PostgreSQL storage for AGBoss HarnessDSL, for several application instances on one database: leases with fencing, fenced effects, outbound calls, shared budgets and rate limits, the child queue, pauses, checkpoints and the audit log, on stock PostgreSQL 16 — plus an opt-in hybrid full-text and pgvector knowledge base, @agboss/postgres/rag (needs the pgvector extension). Peer: @agboss/core ^0.1.3.",
   "type": "module",
   "license": "Apache-2.0",
   "publishConfig": {
