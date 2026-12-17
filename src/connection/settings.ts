@@ -31,7 +31,7 @@ export function checkedWatchLivenessOf(seconds: number | undefined): number | un
   )
     return seconds;
   throw new PostgresSettingsError({
-    message: `watchLivenessSeconds must be a whole number of at least 2 and at most ${String(MAX_WATCH_LIVENESS_SECONDS)}, got ${String(seconds)}`,
+    message: `watchLivenessSeconds must be a whole number of at least 2 and at most ${String(MAX_WATCH_LIVENESS_SECONDS)}, got ${String(seconds)} (the driver's timeouts.watchLiveness is in milliseconds, this settings field in seconds)`,
   });
 }
 

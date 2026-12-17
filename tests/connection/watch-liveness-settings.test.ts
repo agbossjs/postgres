@@ -23,6 +23,12 @@ describe("agbossjs/agboss#1029: the watch's liveness bound in a settings object"
     },
   );
 
+  it("names the unit the driver's timeouts.watchLiveness differs in", () => {
+    expect(() => new PostgresConnection({ url: URL, watchLivenessSeconds: 1 })).toThrow(
+      /the driver's timeouts\.watchLiveness is in milliseconds, this settings field in seconds/,
+    );
+  });
+
   it.each([2, 10])("AC1: watchLivenessSeconds { %s } is accepted", async (value) => {
     const connection = new PostgresConnection({ url: URL, watchLivenessSeconds: value });
     expect(connection).toBeInstanceOf(PostgresConnection);

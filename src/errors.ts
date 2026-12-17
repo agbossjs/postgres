@@ -23,7 +23,7 @@ export const MIGRATE_COMMAND = "npx agboss-postgres migrate";
 /**
  * The database lacks migrations of this package (none applied, or older ones only) and the
  * start's setup is `SchemaSetup.Check` (the default): the application does not start. Run the
- * migrations (`agboss-postgres migrate`, a Kubernetes Job) or set `postgresSchemaSetup:
+ * migrations (`agboss-postgres migrate`, a Kubernetes Job) or give `PostgresDriver` `schemaSetup:
  * SchemaSetup.MigrateOnStart`.
  */
 export class PostgresSchemaMissingError extends AGBossError {
@@ -190,7 +190,7 @@ export interface PostgresLedgerMarkMissingErrorOptions {
  * The ledger's pruning mark (agbossjs/agboss#771, the one row of `agboss_cost_entries_pruned` that
  * migration 0023 seeds) is gone — deleted by hand: without it a save cannot tell an entry the ledger
  * pruned from a new one, so it adds nothing and fails. Put the row back with a mark no lower than
- * any prune's cutoff (`now − retention.costLedgerEntries` covers every prune the sweep made).
+ * any prune's cutoff (`now − ledgerEntriesTtl` covers every prune the sweep made).
  */
 export class PostgresLedgerMarkMissingError extends AGBossError {
   static override readonly code = "postgres.ledger-mark-missing" as const;
