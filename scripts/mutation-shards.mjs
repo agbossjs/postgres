@@ -36,13 +36,17 @@ export const SHARDS = {
       "src/stores/status-log.ts",
       "src/stores/fence.ts",
       "src/stores/cancel-fence.ts",
+      // an operator's pending directive on the fence row (agbossjs/agboss#1529): its refusals and CAS under the row's lock
+      "src/stores/postgres-steer-leases.repository.ts",
+      "src/stores/steer-fence.ts",
+      "src/stores/steer-rules.ts",
       "src/stores/outbound-calls/lease-state.ts",
       "src/stores/store-time.ts",
     ],
     tests: [
       CONFORMANCE,
       "tests/contracts/explorer-bites-*.test.ts",
-      "tests/stores/{execution-lease*,cancel-fence,fence-mark,framework-hold*,clock-authority,database-time,acceptance-*,minted-thread}.test.ts",
+      "tests/stores/{execution-lease*,cancel-fence,bound-cancel,steer-fence,erased-marks,fence-mark,framework-hold*,clock-authority,database-time,acceptance-*,minted-thread}.test.ts",
     ],
   },
   // the fenced effect and the outbound call: one effect per key, the business key's fingerprint,
@@ -173,8 +177,14 @@ export const SHARDS = {
       "src/stores/postgres-execution-history.repository.ts",
       "src/stores/history/history-statements.ts",
       "src/stores/history/history-search.ts",
+      // an execution's directives merged by id, their actors indexed (agbossjs/agboss#1529)
+      "src/stores/history/history-steers.ts",
     ],
-    tests: [CONFORMANCE, "tests/stores/execution-history*.test.ts"],
+    tests: [
+      CONFORMANCE,
+      "tests/stores/execution-history*.test.ts",
+      "tests/erasure/steer-and-poll-actor.test.ts",
+    ],
   },
   // the execution tree store (agbossjs/postgres#133, agbossjs/agboss#133): `saveIfAbsentInTree`, one `INSERT ... ON
   // CONFLICT DO NOTHING RETURNING`, is the only guard of every once-only key of a tree: the public `saveIfAbsent` of

@@ -13,7 +13,13 @@ import { escapedText, unescapedText } from "./nul-escape.js";
 import { HOLD_COLUMNS, HoldColumns, holdOfRow } from "./framework-hold.js";
 import { appendStatus } from "./status-log.js";
 import { storeNow } from "./store-time.js";
-import { ROOT_TOKEN, seedFence, WRITE_LOCK, type Tree } from "./tree-fence.js";
+import {
+  refusedIfErased,
+  ROOT_TOKEN,
+  seededLiveFence,
+  WRITE_LOCK,
+  type Tree,
+} from "./tree-fence.js";
 
 /**
  * The stop and pause marks of a tree on PostgreSQL (agbossjs/agboss#1341b, #1341c, #1336): columns of the
@@ -132,8 +138,8 @@ export async function markStop(
   tree: Tree,
   stop: Write & { readonly mode: InterruptMode },
 ): Promise<void> {
-  // seeded, then locked: the read below always locks a row (a missing row locks nothing)
-  await seedFence(client, tree);
+  // seeded, then locked: the read below always locks a row (a missing row locks nothing); an erased tree refused (#1604)
+  await seededLiveFence(client, tree, "requestStop");
   const before = (await readMarks(client, tree, ROW_LOCK))?.stop_mode ?? undefined;
   const isEscalated = before === InterruptMode.AfterStep && stop.mode === InterruptMode.Immediate;
   if (before !== undefined && !isEscalated) return;
@@ -160,7 +166,7 @@ export async function markPause(
   tree: Tree,
   pause: Write & { readonly request: PauseRequest },
 ): Promise<void> {
-  await seedFence(client, tree);
+  await seededLiveFence(client, tree, "requestPause");
   const wasPaused = (await readMarks(client, tree, ROW_LOCK))?.is_externally_paused === true;
   const { reason, mode } = pause.request;
   await changesOf(client, PAUSE, [
@@ -174,6 +180,7 @@ export async function markPause(
 
 /** Lifts the pause in the caller's transaction; the fence stays. */
 export async function liftPause(client: PoolClient, tree: Tree, lift: Write): Promise<void> {
+  await refusedIfErased(client, tree, "unpause");
   if ((await readMarks(client, tree, ROW_LOCK))?.is_externally_paused !== true) return;
   await changesOf(
     client,

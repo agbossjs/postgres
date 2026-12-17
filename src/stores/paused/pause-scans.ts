@@ -182,7 +182,7 @@ export class PauseScans {
    * The page of the pauses `filter` selects — of `tenantId`, or (none given) of every tenant — by
    * `seq`. Only the conditions the filter names are in the statement, so each reads its own index:
    * the tenant's by `agboss_pauses_by_tenant`, an assignee by the GIN on the record's `assignees`
-   * (`@>`: any member of a pool matches), an external reference and a channel by theirs, a status
+   * (`@>`: any member of a pool matches), an external reference, a channel and an id by theirs, a status
    * alone by `agboss_pauses_by_status`.
    */
   async #page(
@@ -212,6 +212,8 @@ export class PauseScans {
       add((at) => `(record -> 'assignees') @> jsonb_build_array(${at}::text)`, filter.assignee);
     if (filter.externalRef !== undefined)
       add((at) => `(record ->> 'externalRef') = ${at}::text`, filter.externalRef);
+    // agbossjs/agboss#1520: a channel transport learns a pause's tenant from its id, on `agboss_pauses_by_pause_id`
+    if (filter.pauseId !== undefined) add((at) => `pause_id = ${at}::text`, filter.pauseId);
     values.push(limit + 1);
     const rows = await rowsOf(
       this.pool,

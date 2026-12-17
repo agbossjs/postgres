@@ -1,16 +1,17 @@
 import { Injectable } from "@agboss/core";
-import { stepOf } from "@agboss/core/stores";
-import type { RunnableConfig } from "@langchain/core/runnables";
 import {
   BaseCheckpointSaver,
   copyCheckpoint,
+  stepOf,
   type ChannelVersions,
   type Checkpoint,
   type CheckpointListOptions,
   type CheckpointMetadata,
   type CheckpointTuple,
+  type LatestByStepCheckpointSaver,
   type PendingWrite,
-} from "@langchain/langgraph-checkpoint";
+  type RunnableConfig,
+} from "@agboss/core/stores";
 import type { DataMap } from "@agboss/core";
 import { PostgresConnection } from "../connection/postgres-connection.js";
 import { changesOf, firstRowOf, rowsOf } from "../connection/query.js";
@@ -62,7 +63,10 @@ const withVersions = (checkpoint: Checkpoint, newVersions: ChannelVersions): Che
  * `PostgresConnection` does, when the instance stops.
  */
 @Injectable({ deps: [PostgresConnection], effect: "writes-db" })
-export class PostgresCheckpointSaver extends BaseCheckpointSaver {
+export class PostgresCheckpointSaver
+  extends BaseCheckpointSaver
+  implements LatestByStepCheckpointSaver
+{
   /** What the store keeps of a person (agbossjs/agboss#1470, ADR-0037). */
   static readonly dataMap: DataMap = CHECKPOINT_DATA_MAP;
 

@@ -24,16 +24,17 @@ import { ActorKeyring } from '@agboss/core';
 import { ActorRewriteRecord } from '@agboss/core';
 import { AGBossError } from '@agboss/core';
 import { ApplicationContext } from '@agboss/core';
-import { BaseCheckpointSaver } from '@langchain/langgraph-checkpoint';
+import { BaseCheckpointSaver } from '@agboss/core/stores';
 import { BudgetAccount } from '@agboss/core';
 import { BudgetLimit } from '@agboss/core';
 import { BudgetUsage } from '@agboss/core';
 import { BuildStore } from '@agboss/core';
-import { ChannelVersions } from '@langchain/langgraph-checkpoint';
-import { Checkpoint } from '@langchain/langgraph-checkpoint';
-import { CheckpointListOptions } from '@langchain/langgraph-checkpoint';
-import { CheckpointMetadata } from '@langchain/langgraph-checkpoint';
-import { CheckpointTuple } from '@langchain/langgraph-checkpoint';
+import { CancelRequestArgs } from '@agboss/core/stores';
+import { ChannelVersions } from '@agboss/core/stores';
+import { Checkpoint } from '@agboss/core/stores';
+import { CheckpointListOptions } from '@agboss/core/stores';
+import { CheckpointMetadata } from '@agboss/core/stores';
+import { CheckpointTuple } from '@agboss/core/stores';
 import { ChildClaimEligibility } from '@agboss/core';
 import { ChildExecutionEnd } from '@agboss/core';
 import { ChildExecutionQueueCounts } from '@agboss/core';
@@ -72,6 +73,7 @@ import { ExecutionLeaseRepository } from '@agboss/core/stores';
 import { ExecutionRecordRepository } from '@agboss/core';
 import { ExecutionRecordStatus } from '@agboss/core';
 import { ExecutionRecordStatusQuery } from '@agboss/core/stores';
+import { ExecutionSteerEntry } from '@agboss/core';
 import { ExecutionTree } from '@agboss/core';
 import { ExecutionTree as ExecutionTree_2 } from '@agboss/core/stores';
 import { ExecutionTreeRepository } from '@agboss/core';
@@ -86,6 +88,7 @@ import { HoldShift } from '@agboss/core/stores';
 import { IdempotencyRunOutcome } from '@agboss/core';
 import { IdGenerator } from '@agboss/core';
 import type { InterruptMode } from '@agboss/core';
+import { LatestByStepCheckpointSaver } from '@agboss/core/stores';
 import { LedgerEntry } from '@agboss/core';
 import { Logger } from '@agboss/core';
 import { MeshRequestKey } from '@agboss/core';
@@ -112,6 +115,7 @@ import { OutboundCallRepository } from '@agboss/core/stores';
 import { OutboundCallState } from '@agboss/core/stores';
 import { OutboundCallStatusQuery } from '@agboss/core/stores';
 import { Page } from '@agboss/core/stores';
+import type { PauseActor } from '@agboss/core';
 import { PauseAnswer } from '@agboss/core/stores';
 import { PauseAnswerRecord } from '@agboss/core';
 import { PauseCancellation } from '@agboss/core';
@@ -133,7 +137,8 @@ import { PauseScanAfter } from '@agboss/core/stores';
 import type { PauseSeen } from '@agboss/core/stores';
 import type { PauseTimeoutChange } from '@agboss/core/stores';
 import type { PauseUntakenResolution } from '@agboss/core/stores';
-import { PendingWrite } from '@langchain/langgraph-checkpoint';
+import type { PendingSteer } from '@agboss/core';
+import { PendingWrite } from '@agboss/core/stores';
 import pg from 'pg';
 import { PollSchedule } from '@agboss/core/stores';
 import type { PoolClient } from 'pg';
@@ -141,12 +146,15 @@ import { QueuedChildExecution } from '@agboss/core';
 import { RateLimitLease } from '@agboss/core';
 import { RateLimitRepository } from '@agboss/core';
 import { ResolvedSettings } from '@agboss/core/stores';
-import type { RunnableConfig } from '@langchain/core/runnables';
+import { RunnableConfig } from '@agboss/core/stores';
 import { SchemaSetup } from '@agboss/core/stores';
 import { ScopedTreePage } from '@agboss/core';
 import type { SecretRef } from '@agboss/core';
 import type { SetAsideMailbox } from '@agboss/core/stores';
 import { StatusContext } from '@agboss/core/stores';
+import type { SteerClaim } from '@agboss/core';
+import type { SteerRecorded } from '@agboss/core';
+import type { SteerRecording } from '@agboss/core';
 import type { StopMark } from '@agboss/core';
 import { StoreClock } from '@agboss/core';
 import { StoreDescriptor } from '@agboss/core';
@@ -277,7 +285,7 @@ export class PostgresActors {
 }
 
 // @public
-export class PostgresCheckpointSaver extends BaseCheckpointSaver {
+export class PostgresCheckpointSaver extends BaseCheckpointSaver implements LatestByStepCheckpointSaver {
     constructor(connection: PostgresConnection);
     static readonly dataMap: DataMap;
     deleteThread(rootExecutionId: string, tenantId?: string): Promise<void>;
@@ -444,11 +452,13 @@ export class PostgresExecutionHistoryRepository extends ExecutionHistoryReposito
     // (undocumented)
     query(search: ExecutionHistorySearch): Promise<Page<ExecutionHistoryRecord>>;
     // (undocumented)
+    recordSteer(tenantId: string, executionId: string, entry: ExecutionSteerEntry): Promise<boolean>;
+    // (undocumented)
     save(record: ExecutionHistoryRecord): Promise<void>;
 }
 
 // @public
-export class PostgresExecutionLeaseRepository extends PostgresErasureLeases {
+export class PostgresExecutionLeaseRepository extends PostgresSteerLeases {
     constructor(connection: PostgresConnection, clock: StoreClock, applicationContext: ApplicationContext);
     // (undocumented)
     acquire(tenantId: string, rootExecutionId: string, duration: Milliseconds): Promise<ExecutionLease_2 | undefined>;
@@ -586,7 +596,7 @@ export abstract class PostgresLeaseMarks extends ExecutionLeaseRepository implem
     // (undocumented)
     raiseFrameworkHold(tree: ExecutionTree_2, request: FrameworkHoldRequest, transition?: NewStatusTransition): Promise<FrameworkHold>;
     // (undocumented)
-    requestCancel(tree: ExecutionTree_2, transition?: NewStatusTransition): Promise<void>;
+    requestCancel(...input: CancelRequestArgs): Promise<boolean>;
     // (undocumented)
     requestPause(tree: ExecutionTree_2, request: PauseRequest, transition?: NewStatusTransition): Promise<void>;
     // (undocumented)
@@ -769,7 +779,7 @@ export abstract class PostgresPausePollRepository extends PostgresPauseQueryRepo
     // (undocumented)
     reschedulePoll(tenantId: string, pauseId: string, claimToken: string, schedule: PollSchedule): Promise<boolean>;
     // (undocumented)
-    resolveOnPollByTenantIdAndPauseId(tenantId: string, pauseId: string, answer: PauseAnswer, at: Date, recipients: PauseRecipients, claimToken: string): Promise<PauseRecord | undefined>;
+    resolveOnPollByTenantIdAndPauseId(tenantId: string, pauseId: string, answer: PauseAnswer, at: Date, recipients: PauseRecipients, claimToken: string, actor?: PauseActor): Promise<PauseRecord | undefined>;
     shiftForHoldByTenantIdAndPauseId(tenantId: string, pauseId: string, shift: HoldShift): Promise<PauseRecord | undefined>;
 }
 
@@ -896,6 +906,18 @@ export interface PostgresSettingsErrorOptions {
 }
 
 // @public
+export abstract class PostgresSteerLeases extends PostgresErasureLeases {
+    // (undocumented)
+    claimSteer(tree: ExecutionTree, steerId: string, claimKey: string): Promise<SteerClaim | undefined>;
+    // (undocumented)
+    clearSteer(tree: ExecutionTree, steerId: string): Promise<PendingSteer | undefined>;
+    // (undocumented)
+    pendingSteerOf(tree: ExecutionTree): Promise<PendingSteer | undefined>;
+    // (undocumented)
+    recordSteer(tree: ExecutionTree, recording: SteerRecording): Promise<SteerRecorded>;
+}
+
+// @public
 export function requirePostgresTransaction(): PoolClient;
 
 export { SchemaSetup }
@@ -997,6 +1019,7 @@ export interface SchemaVersions {
 // src/stores/postgres-execution-history.repository.ts - (ae-undocumented) Missing documentation for "save".
 // src/stores/postgres-execution-history.repository.ts - (ae-undocumented) Missing documentation for "appendFeedback".
 // src/stores/postgres-execution-history.repository.ts - (ae-undocumented) Missing documentation for "markAnomaly".
+// src/stores/postgres-execution-history.repository.ts - (ae-undocumented) Missing documentation for "recordSteer".
 // src/stores/postgres-execution-history.repository.ts - (ae-undocumented) Missing documentation for "compactPayloadsBefore".
 // src/stores/postgres-execution-history.repository.ts - (ae-undocumented) Missing documentation for "deleteRunning".
 // src/stores/postgres-execution-history.repository.ts - (ae-undocumented) Missing documentation for "findByTenantIdAndExecutionId".
@@ -1119,6 +1142,10 @@ export interface SchemaVersions {
 // src/stores/postgres-rate-limit.repository.ts - (ae-undocumented) Missing documentation for "clearWindow".
 // src/stores/postgres-rate-limit.repository.ts - (ae-undocumented) Missing documentation for "pauseUntil".
 // src/stores/postgres-rate-limit.repository.ts - (ae-undocumented) Missing documentation for "pausedUntil".
+// src/stores/postgres-steer-leases.repository.ts - (ae-undocumented) Missing documentation for "recordSteer".
+// src/stores/postgres-steer-leases.repository.ts - (ae-undocumented) Missing documentation for "pendingSteerOf".
+// src/stores/postgres-steer-leases.repository.ts - (ae-undocumented) Missing documentation for "claimSteer".
+// src/stores/postgres-steer-leases.repository.ts - (ae-undocumented) Missing documentation for "clearSteer".
 
 // (No @packageDocumentation comment for this package)
 

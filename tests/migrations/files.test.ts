@@ -17,25 +17,26 @@ describe("the package's migration files", () => {
       "0001_suffixed.sql.bak": "SELECT 1;",
       "001_three_digits.sql": "SELECT 1;",
       "00001_five_digits.sql": "SELECT 1;",
-      "0002_Upper_case.sql": "SELECT 1;",
-      "0002_.sql": "SELECT 1;",
-      "0002-dash.sql": "SELECT 1;",
-      "0002_dotted.txt": "SELECT 1;",
+      "0003_Upper_case.sql": "SELECT 1;",
+      "0003_.sql": "SELECT 1;",
+      "0003-dash.sql": "SELECT 1;",
+      "0003_dotted.txt": "SELECT 1;",
     });
 
     const files = migrationsIn(folder);
 
     expect(files.map((file) => `${String(file.version)}:${file.name}`)).toEqual([
       "1:baseline_0_1_2",
+      "2:0_1_3_steer_fence",
     ]);
-    expect(newestVersionOf(files)).toBe(1);
+    expect(newestVersionOf(files)).toBe(2);
     expect(files.every((file) => file.checksum === checksumOf(file.sql))).toBe(true);
   });
 
   it("a gap in the versions fails before anything is applied", () => {
-    const folder = migrationsFolder({ "0003_skips_two.sql": "SELECT 1;" });
+    const folder = migrationsFolder({ "0004_skips_three.sql": "SELECT 1;" });
 
-    expect(() => migrationsIn(folder)).toThrow(/migration skips_two has version 3, expected 2/);
+    expect(() => migrationsIn(folder)).toThrow(/migration skips_three has version 4, expected 3/);
   });
 
   it("a repeated version fails too", () => {
@@ -61,14 +62,14 @@ describe("the package's migration files", () => {
 
   it("pending: the files after the newest applied one", () => {
     const files = migrationsIn(
-      migrationsFolder({ "0002_second.sql": "SELECT 1;", "0003_third.sql": "SELECT 1;" }),
+      migrationsFolder({ "0003_third.sql": "SELECT 1;", "0004_fourth.sql": "SELECT 1;" }),
     );
     const applied = files
       .slice(0, 1)
       .map(({ version, name, checksum }) => ({ version, name, checksum }));
 
-    expect(pendingMigrations(files, applied).map((file) => file.version)).toEqual([2, 3]);
-    expect(pendingMigrations(files, [])).toHaveLength(3);
+    expect(pendingMigrations(files, applied).map((file) => file.version)).toEqual([2, 3, 4]);
+    expect(pendingMigrations(files, [])).toHaveLength(4);
   });
 
   it("pending: an applied version the package has no file for (0) is a changed history", () => {

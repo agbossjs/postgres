@@ -26,7 +26,7 @@ describe("the agboss-postgres bin (a Kubernetes Job)", () => {
     );
 
     expect(first.stdout).toContain("applied 0001_baseline_0_1_2");
-    expect(second.stdout).toMatch(/nothing to apply: t_\w+ is at migration 1/);
+    expect(second.stdout).toMatch(/nothing to apply: t_\w+ is at migration 2/);
     expect(usage).toMatchObject({
       code: 2,
       stderr: expect.stringContaining("usage: agboss-postgres"),

@@ -1,4 +1,4 @@
-import { ErasureKind, ExecutionRecordStatus, type ErasureScope } from "@agboss/core";
+import { ErasureKind, ExecutionRecordStatus, PauseStatus, type ErasureScope } from "@agboss/core";
 import { historyCursorOf } from "@agboss/core/stores";
 import pg from "pg";
 import { describe, expect, it, vi } from "vitest";
@@ -6,12 +6,13 @@ import { postgresBuildStore } from "../../src/stores/builds/postgres-build-store
 import { EXECUTION_HISTORY_DATA_MAP } from "../../src/stores/data-maps/record-maps.js";
 import { erasedByMap } from "../../src/stores/erasure/erase-by-map.js";
 import { searchStatementOf } from "../../src/stores/history/history-search.js";
+import { PauseScans } from "../../src/stores/paused/pause-scans.js";
 import { recordsByStatus } from "../../src/stores/records/record-reads.js";
 import * as lease from "../../src/stores/data-maps/lease-maps.js";
 import * as records from "../../src/stores/data-maps/record-maps.js";
 import * as pauses from "../../src/stores/data-maps/pause-maps.js";
 import * as services from "../../src/stores/data-maps/service-maps.js";
-import { testDatabase } from "../support/database.js";
+import { onSchema, testDatabase } from "../support/database.js";
 import { connectionTo } from "../support/stores.js";
 import { scriptedPool } from "./recorded-pool.js";
 
@@ -91,6 +92,27 @@ describe("agbossjs/postgres#92 AC2: no statement of a keyset read, the sweep or 
     await recordsByStatus(connection.pool, ExecutionRecordStatus.Running, 101, "some-id");
 
     await expectIndexed(firstSent(query.mock.calls));
+  });
+
+  it("the pause found by its id across tenants (agbossjs/agboss#1520): its index, no scan of the pauses", async () => {
+    const connection = connectionTo(database.url());
+    const query = vi.spyOn(connection.pool, "query");
+
+    await new PauseScans(connection.pool).ofAllTenants(
+      { statuses: [PauseStatus.Pending], pauseId: "pause-9" },
+      "0",
+      1,
+    );
+
+    // many pauses, analysed: the planner weighs the id's index against the walk of `seq` as it would in production
+    await onSchema(
+      database.url(),
+      `INSERT INTO agboss_pauses (tenant_id, pause_id, step_key, root_execution_id, status, record)
+       SELECT 't' || (n % 7), 'pause-' || n, 's' || n, 'r' || n, 'pending', '{}'::jsonb FROM generate_series(1, 5000) AS n;
+       ANALYZE agboss_pauses`,
+    );
+    const plan = await planOf(database.url(), firstSent(query.mock.calls));
+    expect(plan, plan).toMatch(/agboss_pauses_by_pause_id[\s\S]*Index Cond: \(+pause_id = /u);
   });
 
   it("the snapshot sweep: the live builds of an application read the instances and the builds by their keys", async () => {

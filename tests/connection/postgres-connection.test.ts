@@ -106,7 +106,7 @@ describe("PostgresConnection.onInit: the schema check at start", () => {
     );
 
     expect(error).toBeInstanceOf(PostgresSchemaMissingError);
-    expect(error).toMatchObject({ code: "postgres.schema-missing", applied: 0, expected: 1 });
+    expect(error).toMatchObject({ code: "postgres.schema-missing", applied: 0, expected: 2 });
     expect(String(error)).toContain("run `npx agboss-postgres migrate` with POSTGRES_URL set");
     expect(String(error)).not.toContain("--url");
     expect(String(error)).toContain("PostgresDriver schemaSetup: SchemaSetup.MigrateOnStart");
@@ -122,7 +122,7 @@ describe("PostgresConnection.onInit: the schema check at start", () => {
 
     await withConnection(new PostgresConnection(resolved), (connection) => connection.onInit());
 
-    expect(await historyOf(url)).toHaveLength(1);
+    expect(await historyOf(url)).toHaveLength(2);
   });
 
   it("AC1: SchemaSetup.MigrateOnStart: two instances starting at once migrate it once", async () => {
@@ -133,14 +133,14 @@ describe("PostgresConnection.onInit: the schema check at start", () => {
     await Promise.all(instances.map((connection) => connection.onInit()));
     await Promise.all(instances.map((connection) => connection.onDestroy()));
 
-    expect(await historyOf(url)).toHaveLength(1);
+    expect(await historyOf(url)).toHaveLength(2);
   });
 
   it("AC1: a schema a newer package migrated fails with PostgresSchemaTooNewError, under either setup", async () => {
     const url = await freshSchema();
     await migrateWith(
       { url },
-      migrationsIn(migrationsFolder({ "0002_later.sql": "CREATE TABLE later (id integer);" })),
+      migrationsIn(migrationsFolder({ "0003_later.sql": "CREATE TABLE later (id integer);" })),
     );
 
     for (const schemaSetup of [SchemaSetup.Check, SchemaSetup.MigrateOnStart]) {
@@ -149,7 +149,7 @@ describe("PostgresConnection.onInit: the schema check at start", () => {
         (connection) => rejectionOf(connection.onInit()),
       );
       expect(error).toBeInstanceOf(PostgresSchemaTooNewError);
-      expect(error).toMatchObject({ applied: 2, expected: 1 });
+      expect(error).toMatchObject({ applied: 3, expected: 2 });
       expect(String(error)).toContain("the migrations are not rolled back");
     }
   });

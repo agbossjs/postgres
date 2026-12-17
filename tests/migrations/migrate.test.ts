@@ -11,12 +11,12 @@ import { freshSchema, onSchema, serverUrl, urlOnSchema } from "../support/databa
 import { migrationsFolder } from "../support/migration-folders.js";
 import { historyOf, schemaDumpOf, tablesOf } from "../support/schema-dump.js";
 
-const PACKAGE_MIGRATIONS = ["1:baseline_0_1_2"];
+const PACKAGE_MIGRATIONS = ["1:baseline_0_1_2", "2:0_1_3_steer_fence"];
 
-/** Two later releases' migrations: the baseline is 0001, so the next ones are 0002 and 0003. */
+/** Two later releases' migrations: the package's newest is 0002, so the next ones are 0003 and 0004. */
 const LATER = {
-  "0002_second_release.sql": "CREATE TABLE second_release (id integer);",
-  "0003_third_release.sql": "CREATE TABLE third_release (id integer);",
+  "0003_second_release.sql": "CREATE TABLE second_release (id integer);",
+  "0004_third_release.sql": "CREATE TABLE third_release (id integer);",
 };
 
 const rejectionOf = async (call: Promise<unknown>): Promise<unknown> =>
@@ -36,7 +36,7 @@ describe("migratePostgres (AC5)", () => {
     const second = await migratePostgres({ url });
 
     expect(first.applied.map((m) => `${String(m.version)}:${m.name}`)).toEqual(PACKAGE_MIGRATIONS);
-    expect(first.version).toBe(1);
+    expect(first.version).toBe(2);
     expect(second).toEqual({ ...first, applied: [] });
     expect(await schemaDumpOf(url)).toBe(dumped);
     expect(await historyOf(url)).toEqual(PACKAGE_MIGRATIONS);
@@ -99,7 +99,7 @@ describe("migratePostgres (AC5)", () => {
     const reports = await Promise.all([1, 2, 3].map(() => migratePostgres({ url })));
 
     const applied = reports.map((report) => report.applied.length).sort();
-    expect(applied).toEqual([0, 0, 1]);
+    expect(applied).toEqual([0, 0, PACKAGE_MIGRATIONS.length]);
     expect(await historyOf(url)).toEqual(PACKAGE_MIGRATIONS);
   });
 
@@ -125,7 +125,7 @@ describe("migratePostgres (AC5)", () => {
     await holder.end();
 
     expect(doneWhileLocked).toBe(false);
-    expect((await run).applied).toHaveLength(1);
+    expect((await run).applied).toHaveLength(PACKAGE_MIGRATIONS.length);
   });
 
   it("a migration changed after it was applied fails the run, and nothing more is applied", async () => {
@@ -133,7 +133,7 @@ describe("migratePostgres (AC5)", () => {
     await migratePostgres({ url });
     const changed = migrationsFolder({
       "0001_baseline_0_1_2.sql": "CREATE TABLE edited_after_release (id integer);",
-      "0002_after_it.sql": "CREATE TABLE after_it (id integer);",
+      "0003_after_it.sql": "CREATE TABLE after_it (id integer);",
     });
 
     const error = await rejectionOf(migrateWith({ url }, migrationsIn(changed)));
@@ -153,10 +153,10 @@ describe("migratePostgres (AC5)", () => {
     await migrateWith(
       { url },
       migrationsIn(
-        migrationsFolder({ "0002_second_release.sql": LATER["0002_second_release.sql"] }),
+        migrationsFolder({ "0003_second_release.sql": LATER["0003_second_release.sql"] }),
       ),
     );
-    const renamed = migrationsFolder({ "0002_second.sql": LATER["0002_second_release.sql"] });
+    const renamed = migrationsFolder({ "0003_second.sql": LATER["0003_second_release.sql"] });
 
     await expect(migrateWith({ url }, migrationsIn(renamed))).rejects.toBeInstanceOf(
       PostgresMigrationChangedError,
@@ -180,20 +180,20 @@ describe("migratePostgres (AC5)", () => {
   it("a database a newer package migrated fails the run: PostgresSchemaTooNewError", async () => {
     const url = await freshSchema();
     const newer = migrationsFolder({
-      "0002_later_feature.sql": "CREATE TABLE later (id integer);",
+      "0003_later_feature.sql": "CREATE TABLE later (id integer);",
     });
     await migrateWith({ url }, migrationsIn(newer));
 
     const error = await rejectionOf(migratePostgres({ url }));
 
     expect(error).toBeInstanceOf(PostgresSchemaTooNewError);
-    expect(error).toMatchObject({ code: "postgres.schema-too-new", applied: 2, expected: 1 });
+    expect(error).toMatchObject({ code: "postgres.schema-too-new", applied: 3, expected: 2 });
   });
 
   it("a failing migration is rolled back alone: the baseline before it stays applied", async () => {
     const url = await freshSchema();
     const broken = migrationsFolder({
-      "0002_broken.sql": "CREATE TABLE half_made (id integer); SELECT no_such_function();",
+      "0003_broken.sql": "CREATE TABLE half_made (id integer); SELECT no_such_function();",
     });
 
     await expect(migrateWith({ url }, migrationsIn(broken))).rejects.toThrow(/no_such_function/);
@@ -209,8 +209,8 @@ describe("migratePostgres (AC5)", () => {
     const report = await migrateWith({ url }, migrationsIn(migrationsFolder(LATER)));
 
     expect(report.applied).toEqual([
-      { version: 2, name: "second_release" },
-      { version: 3, name: "third_release" },
+      { version: 3, name: "second_release" },
+      { version: 4, name: "third_release" },
     ]);
   });
 
@@ -233,14 +233,14 @@ describe("migratePostgres (AC5)", () => {
     Object.defineProperty(controller.signal, "throwIfAborted", {
       value: () => {
         checks += 1;
-        if (checks === 5) throw new Error("stopped after two migrations");
+        if (checks === 6) throw new Error("stopped after three migrations");
       },
     });
 
     await expect(
       migrateWith({ url, signal: controller.signal }, migrationsIn(migrationsFolder(LATER))),
-    ).rejects.toThrow("stopped after two migrations");
-    expect(await historyOf(url)).toEqual(["1:baseline_0_1_2", "2:second_release"]);
+    ).rejects.toThrow("stopped after three migrations");
+    expect(await historyOf(url)).toEqual([...PACKAGE_MIGRATIONS, "3:second_release"]);
   });
 
   it("a search_path naming no existing schema fails the run, saying so", async () => {

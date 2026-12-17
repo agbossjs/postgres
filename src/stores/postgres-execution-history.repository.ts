@@ -9,6 +9,7 @@ import {
   type ExecutionAnomalyMark,
   type ExecutionFeedbackEntry,
   type ExecutionHistoryRecord,
+  type ExecutionSteerEntry,
 } from "@agboss/core";
 import {
   compactedRecordOf,
@@ -26,6 +27,7 @@ import { inLongTransaction, inPoolTransaction } from "../connection/transaction.
 import { checkTreeNotErased } from "./cancel-fence.js";
 import { guardedValue } from "./actors/postgres-actors.js";
 import { historyRecordOf } from "./history/history-rows.js";
+import { recordedHistorySteer } from "./history/history-steers.js";
 import { searchStatementOf } from "./history/history-search.js";
 import {
   APPEND_ANOMALY,
@@ -117,6 +119,12 @@ export class PostgresExecutionHistoryRepository extends ExecutionHistoryReposito
       if (!LockedRow.parse(locked).has_code) await changesOf(client, APPEND_ANOMALY, parameters);
       return true;
     });
+  }
+
+  recordSteer(tenantId: string, executionId: string, entry: ExecutionSteerEntry): Promise<boolean> {
+    return inPoolTransaction(this.connection.pool, (client) =>
+      recordedHistorySteer(client, { tenantId, executionId }, entry),
+    );
   }
 
   async compactPayloadsBefore(cutoff: Date, limit?: number): Promise<number> {

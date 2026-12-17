@@ -1,10 +1,10 @@
-import type {
-  BaseCheckpointSaver,
-  Checkpoint,
-  CheckpointMetadata,
-  CheckpointTuple,
-} from "@langchain/langgraph-checkpoint";
-import { DEFAULT_TENANT_ID } from "@agboss/core/stores";
+import {
+  DEFAULT_TENANT_ID,
+  type BaseCheckpointSaver,
+  type Checkpoint,
+  type CheckpointMetadata,
+  type CheckpointTuple,
+} from "@agboss/core/stores";
 import { z } from "zod";
 import { rowsOf, type Queryable } from "../../connection/query.js";
 import { configOf, type ListFilter } from "./checkpoint-keys.js";

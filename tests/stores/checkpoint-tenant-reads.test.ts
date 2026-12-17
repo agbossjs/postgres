@@ -1,5 +1,5 @@
-import type { RunnableConfig } from "@langchain/core/runnables";
-import { emptyCheckpoint } from "@langchain/langgraph-checkpoint";
+import type { RunnableConfig } from "@agboss/core/stores";
+import { emptyCheckpoint } from "@agboss/core/stores";
 import { describe, expect, it } from "vitest";
 import { ErasureKind, ExecutionError } from "@agboss/core";
 import { PostgresCheckpointSaver } from "../../src/index.js";

@@ -24,7 +24,8 @@ const BLOCKED = `SELECT 1 AS found FROM agboss_erasure_blocks WHERE tenant_id = 
   AND (kind = 'tenant' OR (kind = 'owner' AND $2::text IS NOT NULL AND owner_id = $2::text)
     OR (kind = 'thread' AND $3::text IS NOT NULL AND thread_id = $3::text)) LIMIT 1`;
 
-const isBlocked = async (client: PoolClient, start: StartKeys): Promise<boolean> =>
+/** Whether an unfinished erasure blocks these keys (read in the caller's transaction, under the tenant's shared lock). */
+export const isStartBlocked = async (client: PoolClient, start: StartKeys): Promise<boolean> =>
   (await firstRowOf(client, BLOCKED, [
     start.tenantId,
     start.ownerId ?? null,
@@ -90,8 +91,8 @@ async function assertClaimable(
     threadId: fence?.thread_id ?? undefined,
   };
   if (
-    (await isBlocked(client, { tenantId, ownerId, threadId })) ||
-    (await isBlocked(client, rootKeys))
+    (await isStartBlocked(client, { tenantId, ownerId, threadId })) ||
+    (await isStartBlocked(client, rootKeys))
   )
     throw new ErasureInProgressError();
 }
@@ -135,7 +136,7 @@ export async function assertNotBlocked(
 ): Promise<void> {
   await lockedForClaim(client, start.tenantId);
   if (
-    await isBlocked(client, {
+    await isStartBlocked(client, {
       tenantId: start.tenantId,
       ownerId: start.ownerId,
       threadId: start.threadId,

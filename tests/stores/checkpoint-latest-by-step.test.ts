@@ -1,4 +1,4 @@
-import { emptyCheckpoint, type CheckpointMetadata } from "@langchain/langgraph-checkpoint";
+import { emptyCheckpoint, type CheckpointMetadata } from "@agboss/core/stores";
 import { describe, expect, it, vi } from "vitest";
 import { PostgresCheckpointSaver } from "../../src/index.js";
 import { GET_LATEST_BY_STEP } from "../../src/stores/checkpoints/checkpoint-rows.js";

@@ -1,5 +1,5 @@
 import { ExecutionError } from "@agboss/core";
-import { emptyCheckpoint } from "@langchain/langgraph-checkpoint";
+import { emptyCheckpoint } from "@agboss/core/stores";
 import { describe, expect, it } from "vitest";
 import { PostgresCheckpointSaver } from "../../src/index.js";
 import { onSchema, testDatabase } from "../support/database.js";

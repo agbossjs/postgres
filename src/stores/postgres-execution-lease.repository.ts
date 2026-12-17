@@ -14,7 +14,7 @@ import { PostgresConnection } from "../connection/postgres-connection.js";
 import { changesOf, firstRowOf, type Parameters } from "../connection/query.js";
 import { inPoolTransaction } from "../connection/transaction.js";
 import { inheritFence } from "./tree-fence.js";
-import { PostgresErasureLeases } from "./postgres-erasure-leases.repository.js";
+import { PostgresSteerLeases } from "./postgres-steer-leases.repository.js";
 import { remainingSql, storeNow, storeNowOf } from "./store-time.js";
 
 /**
@@ -183,7 +183,7 @@ const TakenRow = z
  * `postgresUrl`; a lost connection rejects the call, and the core's holder hands the tree over.
  */
 @Injectable({ deps: [PostgresConnection, StoreClock, ApplicationContext], effect: "writes-db" })
-export class PostgresExecutionLeaseRepository extends PostgresErasureLeases {
+export class PostgresExecutionLeaseRepository extends PostgresSteerLeases {
   /** What the store keeps of a person (agbossjs/agboss#1470, ADR-0037). */
   static readonly dataMap: DataMap = EXECUTION_LEASE_DATA_MAP;
 

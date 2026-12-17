@@ -44,13 +44,12 @@ function poolOf(url: string): pg.Pool {
   return pool;
 }
 
-/** Two later releases' migrations: the baseline is 0001, so the next ones are 0002 and 0003. */
+/** A later release's migration: the package's are 0001 and 0002, so the next one is 0003. */
 const LATER = {
-  "0002_second_release.sql": "CREATE TABLE second_release (id integer);",
   "0003_third_release.sql": "CREATE TABLE third_release (id integer);",
 };
 
-/** The package's baseline and the two later migrations. */
+/** The package's two migrations and the later one. */
 const ALL = migrationsIn(migrationsFolder(LATER));
 
 /** The migrations up to `version` (1 to 3). */
@@ -77,7 +76,7 @@ const liveLease = (url: string): Promise<pg.QueryResult> =>
 describe("checkSchema: the versions", () => {
   it("a database at the package's migrations passes; the client goes back to the pool as it was", async () => {
     const { url } = await fresh();
-    // at the migrations the check is given (the package's baseline and the two later ones of this file)
+    // at the migrations the check is given (the package's two and the later one of this file)
     await migrateWith({ url }, ALL);
     const pool = poolOf(url);
     const borrowed = await pool.connect();

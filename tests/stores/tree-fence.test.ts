@@ -1,10 +1,12 @@
 import { InterruptMode, StoreClock, StoreTimeSource } from "@agboss/core";
 import { VirtualClock } from "@agboss/core/testing";
 import { seconds } from "@agboss/core/units";
+import pg from "pg";
 import { describe, expect, it } from "vitest";
 import { PostgresExecutionLeaseRepository } from "../../src/index.js";
 import { onSchema, testDatabase } from "../support/database.js";
 import { TestApplicationContext } from "../support/application-context.js";
+import { blockedBy } from "../support/held-write.js";
 import { connectionTo } from "../support/stores.js";
 
 /**
@@ -68,6 +70,33 @@ describe("the fence of a pause follows the root lease's token", () => {
       expect((await fenceOf(root))?.fenced_through_token).toBeGreaterThanOrEqual(
         reclaimed?.token ?? held.token,
       );
+    }
+  });
+
+  it("a reclaim waits for a pause still seeding the tree's first fence row, and inherits its fence (no row before either)", async () => {
+    const leases = leasesOn("instance-1");
+    const held = await leases.acquire("acme", "fence-seed", seconds(60));
+    if (held === undefined) throw new Error("the lease was not taken");
+    const pause = new pg.Client({ connectionString: database.url() });
+    await pause.connect();
+    try {
+      // the pause as it stands mid-transaction: its seed written, its fence at the token it read, not committed
+      await pause.query("BEGIN");
+      await pause.query(
+        `INSERT INTO agboss_tree_fences (tenant_id, root_execution_id, is_externally_paused, external_pause_mode,
+           fenced_through_token) VALUES ('acme', 'fence-seed', true, 'immediate', $1)`,
+        [held.token],
+      );
+      const { rows } = await pause.query<{ pid: number }>("SELECT pg_backend_pid() AS pid");
+      const reclaim = leases.reclaim(held, seconds(60));
+
+      expect(await blockedBy(database.url(), rows[0]?.pid ?? -1, reclaim)).toBe(true);
+      await pause.query("COMMIT");
+      const reclaimed = await reclaim;
+
+      expect((await fenceOf("fence-seed"))?.fenced_through_token).toBe(reclaimed?.token);
+    } finally {
+      await pause.end();
     }
   });
 
