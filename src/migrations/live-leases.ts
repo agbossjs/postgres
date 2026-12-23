@@ -23,7 +23,7 @@ const LiveRow = z.object({
 const LIVE = "NOT released AND NOT finished AND NOT superseded AND expires_at > clock_timestamp()";
 
 /** The live leases of the schema: how many, up to five holders, the longest time left. */
-async function liveLeasesOf(client: ClientBase): Promise<z.infer<typeof LiveRow>> {
+export async function liveLeasesOf(client: ClientBase): Promise<z.infer<typeof LiveRow>> {
   const { rows } = await client.query(
     `WITH live AS (SELECT holder_instance_id, expires_at FROM agboss_execution_leases WHERE ${LIVE})
      SELECT (SELECT count(*) FROM live) AS count,

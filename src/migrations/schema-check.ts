@@ -1,4 +1,4 @@
-import { SchemaSetup } from "@agboss/core/stores";
+import { MigrationSafety, SchemaSetup } from "@agboss/core/stores";
 import type pg from "pg";
 import { PostgresSchemaMissingError, PostgresSchemaTooNewError } from "../errors.js";
 import { newestVersionOf, type MigrationFile } from "./files.js";
@@ -45,7 +45,10 @@ export async function checkSchema(check: SchemaCheck): Promise<void> {
   // no rolling upgrade across a schema change (ADR-0034): with migrations pending on a migrated
   // schema the start waits for live leases to lapse and refuses while one is live; the migration
   // checks again under its lock (a lease taken meanwhile fails it too)
-  if (applied > 0 && !allowLiveLeases) await leasesLapsed(check);
+  const isStopping = check.files.some(
+    (file) => file.version > applied && file.safety !== MigrationSafety.OnlineSafe,
+  );
+  if (applied > 0 && isStopping && !allowLiveLeases) await leasesLapsed(check);
   await migrateWith({ url: check.url, schema: check.schema, allowLiveLeases }, check.files);
 }
 

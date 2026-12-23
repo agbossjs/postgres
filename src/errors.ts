@@ -160,6 +160,33 @@ export class PostgresLiveLeasesError extends AGBossError {
   }
 }
 
+/** What a refusal of stop-required steps takes: the steps' names. */
+export interface PostgresStopRequiredErrorOptions {
+  /** The pending steps that need the instances stopped, by name, in order. */
+  readonly steps: readonly string[];
+  readonly cause?: unknown;
+}
+
+/**
+ * `migrate` was asked for online steps only (`onlineOnly`, `--online-only`, agbossjs/agboss#1617, ADR-0044) and a pending step
+ * needs the instances stopped (it is not annotated `online-safe`): nothing was applied, not even the online-safe steps
+ * before it. Run it without `onlineOnly` once the previous version's instances have stopped.
+ */
+export class PostgresStopRequiredError extends AGBossError {
+  static override readonly code = "postgres.stop-required" as const;
+  declare readonly code: typeof PostgresStopRequiredError.code;
+  override name = "PostgresStopRequiredError";
+  readonly steps: readonly string[];
+
+  constructor(options: PostgresStopRequiredErrorOptions) {
+    super(
+      `the pending migration(s) ${options.steps.join(", ")} need the instances of the previous version stopped: nothing was applied — stop them and migrate without onlineOnly`,
+      { cause: options.cause },
+    );
+    this.steps = options.steps;
+  }
+}
+
 /** What a refused setting takes: the message, and what made it fail when it has a cause. */
 export interface PostgresSettingsErrorOptions {
   readonly message: string;

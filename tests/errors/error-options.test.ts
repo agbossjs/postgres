@@ -17,6 +17,7 @@ const FIXTURES: Readonly<Record<string, object>> = {
   },
   PostgresSchemaMissingError: { applied: 1, expected: 4 },
   PostgresSchemaTooNewError: { applied: 5, expected: 4 },
+  PostgresStopRequiredError: { steps: ["0004_x"] },
   PostgresSettingsError: { message: "postgresUrl is empty" },
 };
 

@@ -1,3 +1,5 @@
+-- agboss:safety online-safe
+-- agboss:min-reader 2
 -- The 0.1.4 store train (agbossjs/agboss#1628): applied by `agboss migrate db` (or `agboss-postgres migrate`) to a
 -- 0.1.3 database, after 0002_0_1_3_steer_fence. Every statement is IF NOT EXISTS, so it is written to rerun; it is
 -- additive, so a 0.1.3 instance still running reads and writes its rows unchanged (its beats take the default).

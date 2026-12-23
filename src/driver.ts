@@ -7,10 +7,12 @@ import {
   type SchemaSetup,
   type StorageMigration,
   type StorageMigrationOptions,
+  type StorageSchemaReport,
 } from "@agboss/core/stores";
 import type { EnvRef, SecretRef } from "@agboss/core";
 import { PostgresConnection } from "./connection/postgres-connection.js";
 import { settingsOfResolved, timeoutSettingsOf } from "./connection/driver-settings.js";
+import { inspectedPostgresSchema } from "./migrations/inspect.js";
 import { migratePostgres } from "./migrations/migrate.js";
 import { POSTGRES_STORES } from "./store-bundles.js";
 import { PostgresChildExecutionQueueRepository } from "./stores/postgres-child-execution-queue.repository.js";
@@ -35,19 +37,35 @@ export interface PostgresDriverOptions {
 }
 
 /**
+ * `agboss db status | check` (agbossjs/agboss#1624, ADR-0044): the schema read and never changed — which migrations are applied
+ * and pending, whether each pending step is `online-safe`, and what is live (execution leases, instances that beat lately).
+ */
+export function inspectSchemaWithDriver(resolved: ResolvedSettings): Promise<StorageSchemaReport> {
+  const settings = settingsOfResolved(resolved);
+  return inspectedPostgresSchema({ url: settings.url, schema: settings.schema });
+}
+
+/**
  * `agboss migrate db` on the driver's settings, as resolved (agbossjs/agboss#1321f): the schema
  * brought to this version, refusing with `StoreError.LiveLeases` (`PostgresLiveLeasesError`) while a
- * lease is live unless the command says `--allow-live-leases`. The names of the migrations applied.
+ * lease is live before a step that stops the readers unless the command says `--allow-live-leases`,
+ * and with `PostgresStopRequiredError` before any step is applied under `onlineOnly` when one needs the
+ * instances stopped. `dryRun` applies nothing: the names of the steps it would apply. The names of the migrations applied.
  */
 export async function migrateWithDriver(
   resolved: ResolvedSettings,
   options: StorageMigrationOptions,
 ): Promise<StorageMigration> {
   const settings = settingsOfResolved(resolved);
+  if (options.dryRun === true) {
+    const report = await inspectedPostgresSchema({ url: settings.url, schema: settings.schema });
+    return { applied: report.pending.map((step) => step.name) };
+  }
   const report = await migratePostgres({
     url: settings.url,
     ...(settings.schema === undefined ? {} : { schema: settings.schema }),
     allowLiveLeases: options.allowLiveLeases,
+    ...(options.onlineOnly === undefined ? {} : { onlineOnly: options.onlineOnly }),
   });
   return { applied: report.applied.map((migration) => migration.name) };
 }
@@ -88,5 +106,6 @@ export function PostgresDriver(options: PostgresDriverOptions): DatabaseDriver {
       PostgresRateLimitRepository,
     ],
     migrate: migrateWithDriver,
+    inspectSchema: inspectSchemaWithDriver,
   });
 }
