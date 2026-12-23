@@ -44,14 +44,16 @@ import { Clock } from '@agboss/core';
 import { ClusterLeaseMirror } from '@agboss/core/stores';
 import { ClusterLeaseSync } from '@agboss/core/stores';
 import { ClusterLeaseTake } from '@agboss/core/stores';
+import type { CodecBlocked } from '@agboss/core/stores';
 import { CostCounter } from '@agboss/core';
 import { CostLedgerRepository } from '@agboss/core';
 import { DatabaseDriver } from '@agboss/core/stores';
-import type { DataMap } from '@agboss/core';
+import { DataMap } from '@agboss/core';
 import { DriverTimeouts } from '@agboss/core/stores';
 import { EffectKey } from '@agboss/core/stores';
 import { EndedTree } from '@agboss/core/stores';
 import { EndedTree as EndedTree_2 } from '@agboss/core';
+import { EnqueueRootOutcome } from '@agboss/core';
 import type { EnvRef } from '@agboss/core';
 import { ErasureCancelOutcome } from '@agboss/core';
 import { ErasureJob } from '@agboss/core';
@@ -143,10 +145,16 @@ import pg from 'pg';
 import { PollSchedule } from '@agboss/core/stores';
 import type { PoolClient } from 'pg';
 import { QueuedChildExecution } from '@agboss/core';
+import { QueuedRootExecution } from '@agboss/core';
 import { RateLimitLease } from '@agboss/core';
 import { RateLimitRepository } from '@agboss/core';
 import { ResolvedSettings } from '@agboss/core/stores';
+import type { RootClaimCodecs } from '@agboss/core/stores';
+import { RootClaimEligibility } from '@agboss/core';
+import { RootExecutionQueueCounts } from '@agboss/core';
+import { RootExecutionQueueRepository } from '@agboss/core';
 import { RunnableConfig } from '@agboss/core/stores';
+import { RunningRootPage } from '@agboss/core';
 import { SchemaSetup } from '@agboss/core/stores';
 import { ScopedTreePage } from '@agboss/core';
 import type { SecretRef } from '@agboss/core';
@@ -224,10 +232,10 @@ export interface MigrationReport {
 }
 
 // @public
-export const POSTGRES_DURABLE_STORES: readonly [typeof PostgresExecutionTreeRepository, typeof PostgresExecutionRecordRepository, typeof PostgresPausedExecutionRepository, typeof PostgresCheckpointSaver, typeof PostgresExecutionAuditLogRepository, typeof PostgresCostLedgerRepository, typeof PostgresExecutionHistoryRepository, typeof PostgresMeshRequestRepository, typeof PostgresA2ATaskRepository, typeof PostgresA2ADirectMessageRepository];
+export const POSTGRES_DURABLE_STORES: readonly [typeof PostgresExecutionTreeRepository, typeof PostgresExecutionRecordRepository, typeof PostgresPausedExecutionRepository, typeof PostgresCheckpointSaver, typeof PostgresExecutionAuditLogRepository, typeof PostgresCostLedgerRepository, typeof PostgresExecutionHistoryRepository, typeof PostgresMeshRequestRepository, typeof PostgresA2ATaskRepository, typeof PostgresA2ADirectMessageRepository, typeof PostgresRootExecutionQueueRepository];
 
 // @public
-export const POSTGRES_STORES: readonly [typeof PostgresExecutionLeaseRepository, typeof PostgresChildExecutionQueueRepository, typeof PostgresRateLimitRepository, typeof PostgresFencedEffectRepository, typeof PostgresOutboundCallRepository, typeof PostgresExecutionTreeRepository, typeof PostgresExecutionRecordRepository, typeof PostgresPausedExecutionRepository, typeof PostgresCheckpointSaver, typeof PostgresExecutionAuditLogRepository, typeof PostgresCostLedgerRepository, typeof PostgresExecutionHistoryRepository, typeof PostgresMeshRequestRepository, typeof PostgresA2ATaskRepository, typeof PostgresA2ADirectMessageRepository];
+export const POSTGRES_STORES: readonly [typeof PostgresExecutionLeaseRepository, typeof PostgresChildExecutionQueueRepository, typeof PostgresRateLimitRepository, typeof PostgresFencedEffectRepository, typeof PostgresOutboundCallRepository, typeof PostgresExecutionTreeRepository, typeof PostgresExecutionRecordRepository, typeof PostgresPausedExecutionRepository, typeof PostgresCheckpointSaver, typeof PostgresExecutionAuditLogRepository, typeof PostgresCostLedgerRepository, typeof PostgresExecutionHistoryRepository, typeof PostgresMeshRequestRepository, typeof PostgresA2ATaskRepository, typeof PostgresA2ADirectMessageRepository, typeof PostgresRootExecutionQueueRepository];
 
 // @public
 export class PostgresA2ADirectMessageRepository extends A2ADirectMessageRepository {
@@ -845,6 +853,41 @@ export class PostgresRateLimitRepository extends RateLimitRepository {
 }
 
 // @public
+export class PostgresRootExecutionQueueRepository extends RootExecutionQueueRepository {
+    constructor(connection: PostgresConnection, clock: Clock, applicationContext: ApplicationContext, logger: Logger);
+    // (undocumented)
+    claimNextQueued(eligibility?: RootClaimEligibility, codecs?: RootClaimCodecs): Promise<QueuedRootExecution | undefined>;
+    // (undocumented)
+    codecBlocked(codecs: RootClaimCodecs, limit: number): Promise<CodecBlocked>;
+    // (undocumented)
+    completeByTenantIdAndExecutionId(tenantId: string, executionId: string, status: ExecutionRecordStatus): Promise<boolean>;
+    // (undocumented)
+    completeIfClaimed(tenantId: string, executionId: string, claimedAt: Date, status: ExecutionRecordStatus): Promise<boolean>;
+    // (undocumented)
+    countByStatus(): Promise<RootExecutionQueueCounts>;
+    static readonly dataMap: DataMap;
+    // (undocumented)
+    deleteExpiredBefore(cutoff: Date): Promise<number>;
+    // (undocumented)
+    enqueue(root: QueuedRootExecution): Promise<EnqueueRootOutcome>;
+    readonly eraseData: (target: ErasureTarget) => Promise<StoreErasure>;
+    // (undocumented)
+    findByTenantIdAndExecutionId(tenantId: string, executionId: string): Promise<QueuedRootExecution | undefined>;
+    // (undocumented)
+    findRunningByStatus(limit: number, after?: string): Promise<RunningRootPage>;
+    readonly holdsDataOf: (tree: ProbedTree) => Promise<boolean>;
+    // (undocumented)
+    ping(): Promise<void>;
+    releasePinnedBuildForExperiment(experimentId: string): Promise<number>;
+    requeueIfClaimed(tenantId: string, executionId: string, claimedAt: Date): Promise<boolean>;
+    watchQueued(onQueued: () => void): Promise<ChildExecutionQueueWatch>;
+    // (undocumented)
+    withdrawQueuedByExecutionId(tenantId: string, executionId: string): Promise<boolean>;
+    // (undocumented)
+    withdrawQueuedByThread(tenantId: string, threadId: string): Promise<readonly QueuedRootExecution[]>;
+}
+
+// @public
 export class PostgresSchemaIncompatibleError extends AGBossError {
     constructor(versions: {
         readonly found: string;
@@ -923,6 +966,18 @@ export abstract class PostgresSteerLeases extends PostgresErasureLeases {
 }
 
 // @public
+export interface ProbedTree {
+    // (undocumented)
+    readonly executionIds: readonly string[];
+    // (undocumented)
+    readonly rootExecutionId: string;
+    // (undocumented)
+    readonly tenantId: string;
+    // (undocumented)
+    readonly threadId?: string | undefined;
+}
+
+// @public
 export function requirePostgresTransaction(): PoolClient;
 
 export { SchemaSetup }
@@ -973,6 +1028,10 @@ export interface SchemaVersions {
 // src/errors.ts - (ae-undocumented) Missing documentation for "name".
 // src/migrations/migrate.ts - (ae-undocumented) Missing documentation for "version".
 // src/migrations/migrate.ts - (ae-undocumented) Missing documentation for "name".
+// src/stores/erasure/holds-data.ts - (ae-undocumented) Missing documentation for "tenantId".
+// src/stores/erasure/holds-data.ts - (ae-undocumented) Missing documentation for "rootExecutionId".
+// src/stores/erasure/holds-data.ts - (ae-undocumented) Missing documentation for "executionIds".
+// src/stores/erasure/holds-data.ts - (ae-undocumented) Missing documentation for "threadId".
 // src/stores/postgres-a2a-direct-message.repository.ts - (ae-undocumented) Missing documentation for "store".
 // src/stores/postgres-a2a-direct-message.repository.ts - (ae-undocumented) Missing documentation for "ping".
 // src/stores/postgres-a2a-direct-message.repository.ts - (ae-undocumented) Missing documentation for "saveIfAbsent".
@@ -1147,6 +1206,18 @@ export interface SchemaVersions {
 // src/stores/postgres-rate-limit.repository.ts - (ae-undocumented) Missing documentation for "clearWindow".
 // src/stores/postgres-rate-limit.repository.ts - (ae-undocumented) Missing documentation for "pauseUntil".
 // src/stores/postgres-rate-limit.repository.ts - (ae-undocumented) Missing documentation for "pausedUntil".
+// src/stores/postgres-root-execution-queue.repository.ts - (ae-undocumented) Missing documentation for "ping".
+// src/stores/postgres-root-execution-queue.repository.ts - (ae-undocumented) Missing documentation for "enqueue".
+// src/stores/postgres-root-execution-queue.repository.ts - (ae-undocumented) Missing documentation for "findByTenantIdAndExecutionId".
+// src/stores/postgres-root-execution-queue.repository.ts - (ae-undocumented) Missing documentation for "claimNextQueued".
+// src/stores/postgres-root-execution-queue.repository.ts - (ae-undocumented) Missing documentation for "codecBlocked".
+// src/stores/postgres-root-execution-queue.repository.ts - (ae-undocumented) Missing documentation for "completeIfClaimed".
+// src/stores/postgres-root-execution-queue.repository.ts - (ae-undocumented) Missing documentation for "completeByTenantIdAndExecutionId".
+// src/stores/postgres-root-execution-queue.repository.ts - (ae-undocumented) Missing documentation for "withdrawQueuedByThread".
+// src/stores/postgres-root-execution-queue.repository.ts - (ae-undocumented) Missing documentation for "withdrawQueuedByExecutionId".
+// src/stores/postgres-root-execution-queue.repository.ts - (ae-undocumented) Missing documentation for "findRunningByStatus".
+// src/stores/postgres-root-execution-queue.repository.ts - (ae-undocumented) Missing documentation for "deleteExpiredBefore".
+// src/stores/postgres-root-execution-queue.repository.ts - (ae-undocumented) Missing documentation for "countByStatus".
 // src/stores/postgres-steer-leases.repository.ts - (ae-undocumented) Missing documentation for "recordSteer".
 // src/stores/postgres-steer-leases.repository.ts - (ae-undocumented) Missing documentation for "pendingSteerOf".
 // src/stores/postgres-steer-leases.repository.ts - (ae-undocumented) Missing documentation for "claimSteer".

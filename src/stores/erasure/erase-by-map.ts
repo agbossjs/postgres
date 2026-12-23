@@ -23,6 +23,15 @@ import { CHILDREN, reachOf, wheresOf, type Reach } from "./erase-select.js";
  */
 
 /**
+ * What a payload tombstone sets on the root queue (agbossjs/agboss#1614): a root still queued or running when its scope is erased
+ * ends here — no claim takes it, no worker's end reaches it — so it never counts as waiting or running, and its ended row is
+ * cleaned up with its key's time. Written with the tombstones above, but a row with no business key is deleted outright first.
+ */
+const ROOT_QUEUE_TOMBSTONE = `payload = NULL, erased = true,
+    ended_at = CASE WHEN status IN ('queued', 'running') THEN COALESCE(ended_at, queued_at) ELSE ended_at END,
+    status = CASE WHEN status IN ('queued', 'running') THEN 'cancelled' ELSE status END`;
+
+/**
  * What a payload tombstone sets: the key, the mark and the row stay, every payload goes and `erased` is raised, so a replay of
  * the key is refused (`EffectErasedError`) before anything is compared. An outbound call's record is one JSON object whose
  * other fields (status, attempt, owner) are what its readers and the double-charge protection need: its request, result and
@@ -32,9 +41,18 @@ const TOMBSTONES: Readonly<Record<string, string>> = {
   agboss_fenced_effect_results: "result = NULL, erased = true",
   agboss_fenced_effect_business_results:
     "result = NULL, origin = NULL, fingerprint = NULL, erased = true",
+  agboss_root_execution_queue: ROOT_QUEUE_TOMBSTONE,
   agboss_outbound_calls: `erased = true, record = CASE WHEN record ? 'failure'
     THEN jsonb_set(jsonb_set(record - 'result', '{request}', '""'), '{failure,message}', '""')
     ELSE jsonb_set(record - 'result', '{request}', '""') END`,
+};
+
+/**
+ * The rows of a tombstoned collection that are deleted all the same: a queued root with no business key has nothing a replay
+ * would be refused by, so it goes outright; one with a key is tombstoned.
+ */
+const DELETED_ANYWAY: Readonly<Record<string, string>> = {
+  agboss_root_execution_queue: "idempotency_key_digest IS NULL",
 };
 
 /** Collections of a tenant that an owner's or a thread's erasure leaves alone without saying it cannot select them. */
@@ -81,6 +99,25 @@ function applied(
 /** The rank a collection is erased in: the rows that hang on others first, the thread last. */
 const rankOf = (name: string): number => (name in CHILDREN ? 0 : name === "agboss_threads" ? 2 : 1);
 
+/** The rows `wheres` select that the collection deletes though it tombstones the rest, counted into `erased`. */
+async function deletedAnyway(
+  database: Queryable,
+  name: string,
+  wheres: readonly { readonly sql: string; readonly values: readonly unknown[] }[],
+  erased: Record<string, number>,
+): Promise<void> {
+  const condition = DELETED_ANYWAY[name];
+  if (condition === undefined) return;
+  let gone = 0;
+  for (const where of wheres)
+    gone += await changesOf(
+      database,
+      `DELETE FROM ${name} WHERE (${where.sql}) AND ${condition}`,
+      where.values,
+    );
+  if (gone > 0) erased[name] = gone;
+}
+
 /** Executes the map's actions for the scope in the caller's transaction. */
 export async function erasedByMap(
   database: Queryable,
@@ -102,6 +139,7 @@ export async function erasedByMap(
       notSelected.push(name);
       continue;
     }
+    await deletedAnyway(database, name, wheres, erased);
     let count = 0;
     for (const where of wheres) count += await applied(database, { name, collection }, where);
     const into =

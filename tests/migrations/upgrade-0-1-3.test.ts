@@ -19,7 +19,11 @@ import { connectionTo } from "../support/stores.js";
  * migrations applies `0002_0_1_3_steer_fence` alone: `pending_steer` on every fence row, NULL, the rows kept; the pause
  * id's index; a second run changes nothing; and the stores of 0.1.3 run on the upgraded schema as on a fresh one.
  */
-const ONLY_BASELINE = { "0002_0_1_3_steer_fence.sql": null, "0003_0_1_4_build_workers.sql": null };
+const ONLY_BASELINE = {
+  "0002_0_1_3_steer_fence.sql": null,
+  "0003_0_1_4_build_workers.sql": null,
+  "0004_0_1_4_root_queue.sql": null,
+};
 
 const columnsOf = async (url: string, table: string): Promise<Record<string, unknown>[]> =>
   (

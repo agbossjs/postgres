@@ -25,6 +25,7 @@ import {
   PostgresOutboundCallRepository,
   PostgresPausedExecutionRepository,
   PostgresRateLimitRepository,
+  PostgresRootExecutionQueueRepository,
   POSTGRES_STORES,
 } from "../../src/index.js";
 import { onSchema, testDatabase, truncateAll } from "../support/database.js";
@@ -167,6 +168,20 @@ storeConformance({
       database,
       (connection, seam) => new PostgresPausedExecutionRepository(connection, seam.clock),
     ),
+    // agbossjs/agboss#1614: the durable root queue; its watch is a LISTEN on the channel every statement that queues a root notifies
+    rootExecutionQueue: {
+      ...postgresStore(
+        database,
+        (connection, seam) =>
+          new PostgresRootExecutionQueueRepository(
+            connection,
+            seam.clock,
+            seam.application,
+            new RecordingLogger(),
+          ),
+      ),
+      capabilities: [StoreCapability.WatchQueued],
+    },
     rateLimit: postgresStore(
       database,
       (connection, seam) =>

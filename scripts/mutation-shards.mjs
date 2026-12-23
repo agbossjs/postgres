@@ -4,7 +4,7 @@
  * Read by `stryker.config.mjs` (what to mutate) and `vitest.mutation.config.ts` (what to run);
  * `MUTATION_SHARD` picks one. The tests need `AGBOSS_POSTGRES_TEST_URL`, as every test here.
  */
-const CONFORMANCE = "tests/contracts/store-conformance.test.ts";
+import { CONFORMANCE, SHARDS_0_1_4 } from "./mutation-shards-0-1-4.mjs";
 /**
  * `timeoutMS` of a shard and the `timeoutFactor` of `stryker.config.mjs` (agbossjs/agboss#1367, agbossjs/mongodb#103):
  * Stryker's limit for one mutant is `timeoutFactor` x the net time of the tests that cover it + `timeoutMS`; a static
@@ -240,6 +240,7 @@ export const SHARDS = {
     // they start and pause a server of their own: not one per mutant
     exclude: ["tests/connection/close-quiet-*.test.ts"],
   },
+  ...SHARDS_0_1_4,
 };
 
 /**

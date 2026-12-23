@@ -86,6 +86,7 @@ describe("migratePostgres (AC5)", () => {
       "agboss_rate_limit_pauses",
       "agboss_rate_limit_slots",
       "agboss_rate_limit_window_buckets",
+      "agboss_root_execution_queue",
       "agboss_schema_migrations",
       "agboss_snapshots",
       "agboss_thread_status_transitions",

@@ -20,6 +20,7 @@ import {
   PostgresMeshRequestRepository,
   PostgresOutboundCallRepository,
   PostgresPausedExecutionRepository,
+  PostgresRootExecutionQueueRepository,
 } from "../../src/index.js";
 import { onSchema, truncateAll, type TestDatabase } from "../support/database.js";
 import { RecordingLogger } from "../support/recording-logger.js";
@@ -120,6 +121,12 @@ export function postgresErasureTarget(database: TestDatabase): ErasureContractTa
           a2aDirectMessages: new PostgresA2ADirectMessageRepository(connection),
           executionHistory: new PostgresExecutionHistoryRepository(connection),
           childQueue: new PostgresChildExecutionQueueRepository(
+            connection,
+            seam.clock,
+            seam.application,
+            new RecordingLogger(),
+          ),
+          rootQueue: new PostgresRootExecutionQueueRepository(
             connection,
             seam.clock,
             seam.application,

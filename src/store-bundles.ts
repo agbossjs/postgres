@@ -12,6 +12,7 @@ import { PostgresFencedEffectRepository } from "./stores/postgres-fenced-effect.
 import { PostgresMeshRequestRepository } from "./stores/postgres-mesh-request.repository.js";
 import { PostgresOutboundCallRepository } from "./stores/postgres-outbound-call.repository.js";
 import { PostgresPausedExecutionRepository } from "./stores/postgres-paused-execution.repository.js";
+import { PostgresRootExecutionQueueRepository } from "./stores/postgres-root-execution-queue.repository.js";
 import { PostgresRateLimitRepository } from "./stores/postgres-rate-limit.repository.js";
 
 /**
@@ -33,6 +34,7 @@ export const POSTGRES_DURABLE_STORES = [
   PostgresMeshRequestRepository,
   PostgresA2ATaskRepository,
   PostgresA2ADirectMessageRepository,
+  PostgresRootExecutionQueueRepository,
 ] as const;
 
 /**
