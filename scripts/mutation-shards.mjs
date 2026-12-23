@@ -151,6 +151,7 @@ export const SHARDS = {
     ],
     tests: [
       CONFORMANCE,
+      "tests/contracts/thread-pruning.test.ts",
       "tests/stores/{execution-record*,minted-thread,pause-answer-text,build-store}.test.ts",
     ],
   },

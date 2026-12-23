@@ -1,13 +1,11 @@
-import { randomUUID } from "node:crypto";
 import type pg from "pg";
-import { ActorShape, assertPauseAnswerInstants, type StatusContext } from "@agboss/core/stores";
+import { ActorShape, assertPauseAnswerInstants } from "@agboss/core/stores";
 import { guardedValue } from "../actors/postgres-actors.js";
 import { inPoolTransaction } from "../../connection/transaction.js";
-import { appendRecordStatus } from "../status-log.js";
-import type { NewThread, NewTurn, PauseAnswerRecord, Turn } from "@agboss/core";
+import type { NewThread, PauseAnswerRecord } from "@agboss/core";
 import { z } from "zod";
 import { changesOf, firstRowOf, rowsOf, type Queryable } from "../../connection/query.js";
-import { escapedJsonOf, escapedText } from "../nul-escape.js";
+import { pauseAnswerOfJson } from "../framework-json.js";
 
 /** Threads, appended records, their completion (unconditional or compare-and-set) and the pause log. */
 
@@ -106,44 +104,6 @@ export async function threadOwnerOf(
 export const TOUCH = `UPDATE agboss_threads SET last_active_at = $1
   WHERE tenant_id = $2 AND id = $3 AND NOT is_swept`;
 
-/**
- * Appends a record in one transaction with its thread's activity and its status-history row
- * (#1341d): a new id, the `Clock`'s time; its order is the table's sequence. A swept thread (#1303c)
- * takes no record until its owner creates it again.
- */
-export async function appendRecord(
-  pool: pg.Pool,
-  record: NewTurn,
-  write: { readonly now: Date; readonly context?: StatusContext | undefined },
-): Promise<Turn> {
-  const { now } = write;
-  const stored: Turn = { ...record, id: randomUUID(), createdAt: now.toISOString() };
-  await inPoolTransaction(pool, async (client) => {
-    const touched = await changesOf(client, TOUCH, [now, stored.tenantId, stored.threadId]);
-    if (touched !== 1)
-      throw new Error("the thread was swept: its owner restarts it by creating it again");
-    await changesOf(client, INSERT, [
-      ...[stored.id, stored.runId, stored.tenantId, stored.threadId, stored.workflow, now],
-      ...[escapedText(stored.task), escapedText(stored.replyWith), stored.status],
-      ...[escapedText(stored.stopReason), escapedJsonOf(stored.route), escapedJsonOf(stored.steps)],
-      ...[stored.costUsd, stored.promptVersion, stored.modelVersion, stored.replayOf],
-      ...[stored.configVersion, stored.configHash],
-    ]);
-    await appendRecordStatus(client, stored, {
-      status: stored.status,
-      context: write.context,
-      at: now,
-    });
-  });
-  return stored;
-}
-
-const INSERT = `INSERT INTO agboss_execution_records (id, run_id, tenant_id, thread_id, workflow,
-    created_at, task, reply_with, status, stop_reason, route, steps, cost_usd, prompt_version,
-    model_version, replay_of, config_version, config_hash)
-  VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11::jsonb, $12::jsonb, $13, $14, $15, $16,
-    $17, $18)`;
-
 /** Keeps a resolved pause once per tenant and step key (a second save is ignored). */
 export async function savePauseAnswer(
   pool: pg.Pool,
@@ -208,4 +168,14 @@ export async function pauseAnswerTextsOf(
     [tenantId, rootExecutionId],
   );
   return rows.map((row) => PauseAnswerRow.parse(row).record);
+}
+
+/** A tree's resolved pauses as the core's records, in the order asked. */
+export async function pauseAnswersOf(
+  database: Queryable,
+  tenantId: string,
+  rootExecutionId: string,
+): Promise<PauseAnswerRecord[]> {
+  const texts = await pauseAnswerTextsOf(database, tenantId, rootExecutionId);
+  return texts.map(pauseAnswerOfJson);
 }

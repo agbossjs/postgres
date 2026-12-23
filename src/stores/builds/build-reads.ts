@@ -7,15 +7,16 @@ import { listedOfRow, liveOfRow, refOfRow, snapshotOfRow } from "./build-rows.js
 
 /** The liveness rows, the ranks and the snapshots of the build store (agbossjs/agboss#1465): reads and one upsert. */
 
-const BEAT = `INSERT INTO agboss_build_instances (application_name, instance_id, build_id, snapshot_hash, beat_at)
-  VALUES ($1, $2, $3, $4, $5::bigint)
+const BEAT = `INSERT INTO agboss_build_instances (application_name, instance_id, build_id, snapshot_hash, beat_at, is_worker)
+  VALUES ($1, $2, $3, $4, $5::bigint, $6)
   ON CONFLICT (application_name, instance_id) DO UPDATE SET
-    build_id = EXCLUDED.build_id, snapshot_hash = EXCLUDED.snapshot_hash, beat_at = EXCLUDED.beat_at`;
+    build_id = EXCLUDED.build_id, snapshot_hash = EXCLUDED.snapshot_hash, beat_at = EXCLUDED.beat_at,
+    is_worker = EXCLUDED.is_worker`;
 
 const LIVE = `SELECT b.build_id, b.snapshot_hash, b.build_sequence, COUNT(*)::integer AS instances
   FROM agboss_build_instances i JOIN agboss_builds b
     ON b.application_name = i.application_name AND b.build_id = i.build_id
-  WHERE i.application_name = $1 AND i.beat_at >= $2::bigint
+  WHERE i.application_name = $1 AND i.beat_at >= $2::bigint AND i.is_worker
   GROUP BY b.build_id, b.snapshot_hash, b.build_sequence ORDER BY b.build_sequence`;
 
 const SNAPSHOT_COLUMNS = "snapshot_hash, snapshot_format_version, payload_json";
@@ -30,6 +31,7 @@ export const livenessOf = (
       if (own === undefined) throw new Error("a build beats only after it registered");
       await changesOf(client, BEAT, [
         ...[beat.application, beat.instanceId, beat.buildId, beat.snapshotHash, beat.at],
+        beat.isWorker !== false,
       ]);
       return refOfRow(own).buildSequence;
     }),

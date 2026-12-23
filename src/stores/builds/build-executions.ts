@@ -116,12 +116,21 @@ const SWEEP = `DELETE FROM agboss_snapshots WHERE application_name = $1
   AND snapshot_hash NOT IN (SELECT q.snapshot_hash FROM agboss_child_execution_queue q
     WHERE q.snapshot_hash IS NOT NULL AND q.status IN ('queued', 'running'))`;
 
-/** The stamps, the resting reads and the sweep. */
+/** The identity of ended trees, removed with them (agbossjs/agboss#1661): the rows of the named `(tenant, root)` pairs. */
+const FORGET = `DELETE FROM agboss_execution_builds b USING unnest($1::text[], $2::text[]) AS t(tenant_id, root_execution_id)
+  WHERE b.tenant_id = t.tenant_id AND b.root_execution_id = t.root_execution_id`;
+
+/** The stamps, the resting reads, the sweep and the forgetting of ended trees. */
 export const executionsOf = (
   pool: () => pg.Pool,
 ): Pick<
   BuildStore,
-  "stampExecution" | "executionBuild" | "strandedRoots" | "restingCounts" | "sweepSnapshots"
+  | "stampExecution"
+  | "executionBuild"
+  | "strandedRoots"
+  | "restingCounts"
+  | "sweepSnapshots"
+  | "forgetExecutionBuilds"
 > => ({
   stampExecution: (stamp) => inPoolTransaction(pool(), (client) => stamped(client, stamp)),
   executionBuild: (tenantId, rootExecutionId) =>
@@ -129,6 +138,13 @@ export const executionsOf = (
   strandedRoots: (query) => strandedPage(pool(), query),
   restingCounts: async (application) =>
     (await rowsOf(pool(), COUNTS, [application])).map(countOfRow),
+  forgetExecutionBuilds: (trees) =>
+    trees.length === 0
+      ? Promise.resolve(0)
+      : changesOf(pool(), FORGET, [
+          trees.map((tree) => tree.tenantId),
+          trees.map((tree) => tree.rootExecutionId),
+        ]),
   sweepSnapshots: (application, since) =>
     inPoolTransaction(pool(), async (client) => {
       await lockedOn(client, application);

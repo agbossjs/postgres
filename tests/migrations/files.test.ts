@@ -2,7 +2,12 @@ import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { checksumOf, migrationsIn, newestVersionOf } from "../../src/migrations/files.js";
-import { emptyFolder, migrationsFolder } from "../support/migration-folders.js";
+import {
+  emptyFolder,
+  laterFile,
+  migrationsFolder,
+  NEWEST_VERSION,
+} from "../support/migration-folders.js";
 import { assertSameBaseline, pendingMigrations } from "../../src/migrations/history.js";
 import { PostgresMigrationChangedError, PostgresSchemaIncompatibleError } from "../../src/index.js";
 
@@ -17,10 +22,10 @@ describe("the package's migration files", () => {
       "0001_suffixed.sql.bak": "SELECT 1;",
       "001_three_digits.sql": "SELECT 1;",
       "00001_five_digits.sql": "SELECT 1;",
-      "0003_Upper_case.sql": "SELECT 1;",
-      "0003_.sql": "SELECT 1;",
-      "0003-dash.sql": "SELECT 1;",
-      "0003_dotted.txt": "SELECT 1;",
+      "0004_Upper_case.sql": "SELECT 1;",
+      "0004_.sql": "SELECT 1;",
+      "0004-dash.sql": "SELECT 1;",
+      "0004_dotted.txt": "SELECT 1;",
     });
 
     const files = migrationsIn(folder);
@@ -28,15 +33,20 @@ describe("the package's migration files", () => {
     expect(files.map((file) => `${String(file.version)}:${file.name}`)).toEqual([
       "1:baseline_0_1_2",
       "2:0_1_3_steer_fence",
+      "3:0_1_4_build_workers",
     ]);
-    expect(newestVersionOf(files)).toBe(2);
+    expect(newestVersionOf(files)).toBe(NEWEST_VERSION);
     expect(files.every((file) => file.checksum === checksumOf(file.sql))).toBe(true);
   });
 
   it("a gap in the versions fails before anything is applied", () => {
-    const folder = migrationsFolder({ "0004_skips_three.sql": "SELECT 1;" });
+    const folder = migrationsFolder({ [laterFile(2, "skips_one")]: "SELECT 1;" });
 
-    expect(() => migrationsIn(folder)).toThrow(/migration skips_three has version 4, expected 3/);
+    expect(() => migrationsIn(folder)).toThrow(
+      new RegExp(
+        `migration skips_one has version ${String(NEWEST_VERSION + 2)}, expected ${String(NEWEST_VERSION + 1)}`,
+      ),
+    );
   });
 
   it("a repeated version fails too", () => {
@@ -62,14 +72,19 @@ describe("the package's migration files", () => {
 
   it("pending: the files after the newest applied one", () => {
     const files = migrationsIn(
-      migrationsFolder({ "0003_third.sql": "SELECT 1;", "0004_fourth.sql": "SELECT 1;" }),
+      migrationsFolder({
+        [laterFile(1, "fourth")]: "SELECT 1;",
+        [laterFile(2, "fifth")]: "SELECT 1;",
+      }),
     );
     const applied = files
       .slice(0, 1)
       .map(({ version, name, checksum }) => ({ version, name, checksum }));
 
-    expect(pendingMigrations(files, applied).map((file) => file.version)).toEqual([2, 3, 4]);
-    expect(pendingMigrations(files, [])).toHaveLength(4);
+    expect(pendingMigrations(files, applied).map((file) => file.version)).toEqual(
+      Array.from({ length: NEWEST_VERSION + 1 }, (_, at) => at + 2),
+    );
+    expect(pendingMigrations(files, [])).toHaveLength(NEWEST_VERSION + 2);
   });
 
   it("pending: an applied version the package has no file for (0) is a changed history", () => {

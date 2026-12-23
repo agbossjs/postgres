@@ -220,3 +220,22 @@ export async function forgottenStatus(
     [thread.tenantId, thread.threadId],
   );
 }
+
+/**
+ * Trims the history of an active thread (agbossjs/agboss#1661, #1689): the rows from before `since` go, but the last of
+ * them — the transition into the state the thread was in then — stays, so the history's last row is never removed. One
+ * statement: the row the cut keeps is read and the rows below it removed together, whoever appends beside it (an append
+ * only adds a higher `seq`). The number of rows removed.
+ */
+export async function trimmedStatus(
+  database: Pick<PoolClient, "query">,
+  thread: Thread,
+  since: Date,
+): Promise<number> {
+  return changesOf(
+    database as PoolClient,
+    `DELETE FROM agboss_thread_status_transitions WHERE tenant_id = $1 AND thread_id = $2 AND seq <
+       (SELECT MAX(seq) FROM agboss_thread_status_transitions WHERE tenant_id = $1 AND thread_id = $2 AND at < $3)`,
+    [thread.tenantId, thread.threadId, since],
+  );
+}

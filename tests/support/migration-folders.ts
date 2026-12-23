@@ -2,7 +2,19 @@ import { cpSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll } from "vitest";
-import { PACKAGE_MIGRATIONS } from "../../src/migrations/files.js";
+import { migrationsIn, newestVersionOf, PACKAGE_MIGRATIONS } from "../../src/migrations/files.js";
+
+/** The version of the package's newest migration: what a later release's file of a test follows. */
+export const NEWEST_VERSION = newestVersionOf(migrationsIn());
+
+/** The file name of a later release's migration of a test: `offset` 1 is the one right after the package's newest. */
+export const laterFile = (offset: number, name: string): string =>
+  `${String(NEWEST_VERSION + offset).padStart(4, "0")}_${name}.sql`;
+
+/** `3:name`: how the history table lists a migration (what `historyOf` reads back). */
+export const versionNameOf = (
+  file: { readonly version: number; readonly name: string } | undefined,
+): string => `${String(file?.version)}:${file?.name ?? ""}`;
 
 /** Folders of migrations a test writes (a copy of the package's, changed), removed after the file. */
 const folders: string[] = [];

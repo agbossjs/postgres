@@ -487,6 +487,10 @@ export class PostgresExecutionRecordRepository extends ExecutionRecordRepository
     readonly anonymiseActor: (request: ActorAnonymisation) => Promise<Readonly<Record<string, number>>>;
     // (undocumented)
     append(record: NewTurn, context?: StatusContext): Promise<Turn>;
+    appendIfRunAbsent(record: NewTurn, context?: StatusContext): Promise<{
+        readonly turn: Turn;
+        readonly isNew: boolean;
+    }>;
     // (undocumented)
     before(tenantId: string, threadId: string, turnId: string, limit: number): Promise<Turn[]>;
     readonly bindActorKeyring: (keyring: ActorKeyring | undefined) => void;
@@ -522,6 +526,7 @@ export class PostgresExecutionRecordRepository extends ExecutionRecordRepository
     markPauseAnswerNotTaken(tenantId: string, rootExecutionId: string, answer: PauseAnswerRecord): Promise<void>;
     // (undocumented)
     ping(): Promise<void>;
+    pruneThreadTurns(...input: Parameters<ExecutionRecordRepository["pruneThreadTurns"]>): Promise<number>;
     reachOfScope(...input: Parameters<ErasureReach["reachOfScope"]>): ReturnType<ErasureReach["reachOfScope"]>;
     // (undocumented)
     savePauseAnswer(tenantId: string, rootExecutionId: string, answer: PauseAnswerRecord): Promise<void>;

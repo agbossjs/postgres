@@ -19,7 +19,7 @@ import { connectionTo } from "../support/stores.js";
  * migrations applies `0002_0_1_3_steer_fence` alone: `pending_steer` on every fence row, NULL, the rows kept; the pause
  * id's index; a second run changes nothing; and the stores of 0.1.3 run on the upgraded schema as on a fresh one.
  */
-const ONLY_BASELINE = { "0002_0_1_3_steer_fence.sql": null };
+const ONLY_BASELINE = { "0002_0_1_3_steer_fence.sql": null, "0003_0_1_4_build_workers.sql": null };
 
 const columnsOf = async (url: string, table: string): Promise<Record<string, unknown>[]> =>
   (
@@ -46,11 +46,11 @@ describe("upgrading a 0.1.2 database to 0.1.3", () => {
     const dumped = await schemaDumpOf(url);
     const again = await migratePostgres({ url });
 
-    expect(report.applied).toEqual([{ version: 2, name: "0_1_3_steer_fence" }]);
-    expect(report.version).toBe(2);
+    // the package has later migrations (0.1.4): they follow 0002 in the same run
+    expect(report.applied.slice(0, 1)).toEqual([{ version: 2, name: "0_1_3_steer_fence" }]);
     expect(again.applied).toEqual([]);
     expect(await schemaDumpOf(url)).toBe(dumped);
-    expect(await historyOf(url)).toEqual(["1:baseline_0_1_2", "2:0_1_3_steer_fence"]);
+    expect((await historyOf(url)).slice(0, 2)).toEqual(["1:baseline_0_1_2", "2:0_1_3_steer_fence"]);
     expect(await columnsOf(url, "agboss_tree_fences")).toEqual([
       { column_name: "pending_steer", data_type: "jsonb", is_nullable: "YES" },
     ]);

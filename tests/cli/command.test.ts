@@ -9,7 +9,7 @@ import {
   onSchema,
   serverUrl,
 } from "../support/database.js";
-import { migrationsFolder } from "../support/migration-folders.js";
+import { laterFile, migrationsFolder, NEWEST_VERSION } from "../support/migration-folders.js";
 
 /** A command's io: the environment given, its lines kept. */
 function ioOf(
@@ -183,13 +183,17 @@ describe("agboss-postgres migrate", () => {
     const url = await freshSchema();
     await migrateWith(
       { url },
-      migrationsIn(migrationsFolder({ "0003_later.sql": "CREATE TABLE later (id integer);" })),
+      migrationsIn(
+        migrationsFolder({ [laterFile(1, "later")]: "CREATE TABLE later (id integer);" }),
+      ),
     );
     const io = ioOf();
 
     expect(await runCommand(["migrate", "--url", url], io)).toBe(ExitCode.Failed);
     expect(io.errors[0]).toMatch(
-      /^agboss-postgres: the migration failed — the PostgreSQL schema is at migration 3/,
+      new RegExp(
+        `^agboss-postgres: the migration failed — the PostgreSQL schema is at migration ${String(NEWEST_VERSION + 1)}`,
+      ),
     );
   });
 

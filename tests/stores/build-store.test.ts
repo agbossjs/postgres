@@ -135,6 +135,52 @@ describe("the build store, what it reads and refuses", () => {
     expect((await builds.liveBuilds("live-app", 0)).map((live) => live.buildId)).toEqual(["b"]);
   });
 
+  it("an Api instance's beat keeps no live build (agbossjs/agboss#1614): only workers are counted, and a beat moves an instance between the two", async () => {
+    const builds = recordsOn(database.url()).builds;
+    const one = await builds.registerBuild(registration("worker-app", "a"));
+    const beat = (instanceId: string, isWorker?: boolean) => ({
+      application: "worker-app",
+      instanceId,
+      buildId: "a",
+      snapshotHash: "hash-a",
+      at: 100,
+      ...(isWorker === undefined ? {} : { isWorker }),
+    });
+
+    await builds.heartbeatBuild(beat("worker-default"));
+    await builds.heartbeatBuild(beat("worker-explicit", true));
+    await builds.heartbeatBuild(beat("api", false));
+
+    expect(await builds.liveBuilds("worker-app", 0)).toEqual([{ ...ref(one), instances: 2 }]);
+    await builds.heartbeatBuild(beat("worker-default", false));
+    expect(await builds.liveBuilds("worker-app", 0)).toEqual([{ ...ref(one), instances: 1 }]);
+    await builds.heartbeatBuild(beat("api", true));
+    expect(await builds.liveBuilds("worker-app", 0)).toEqual([{ ...ref(one), instances: 2 }]);
+  });
+
+  it("forgetExecutionBuilds removes the identity of the named trees only (agbossjs/agboss#1661), and counts what went", async () => {
+    const builds = recordsOn(database.url()).builds;
+    const build = await builds.registerBuild(registration("forget-app", "a"));
+    for (const [tenantId, rootExecutionId] of [
+      ["acme", "root-1"],
+      ["acme", "root-2"],
+      ["other", "root-1"],
+    ] as const)
+      await builds.stampExecution({ tenantId, rootExecutionId, application: "forget-app", build });
+
+    expect(await builds.forgetExecutionBuilds([])).toBe(0);
+    expect(
+      await builds.forgetExecutionBuilds([
+        { tenantId: "acme", rootExecutionId: "root-1" },
+        { tenantId: "acme", rootExecutionId: "never-stamped" },
+      ]),
+    ).toBe(1);
+
+    expect(await builds.executionBuild("acme", "root-1")).toBeUndefined();
+    expect(await builds.executionBuild("acme", "root-2")).toBeDefined();
+    expect(await builds.executionBuild("other", "root-1")).toBeDefined();
+  });
+
   it("the ranks and the snapshots are read by application, in rank and in hash order, and what is not there is none", async () => {
     const builds = recordsOn(database.url()).builds;
     const first = await builds.registerBuild(registration("read-app", "z-first", "hash-b"));

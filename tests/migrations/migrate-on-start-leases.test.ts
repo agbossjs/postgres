@@ -18,7 +18,12 @@ import { migrateWith, migratePostgres } from "../../src/migrations/migrate.js";
 import { checkSchema } from "../../src/migrations/schema-check.js";
 import { TestApplicationContext } from "../support/application-context.js";
 import { freshSchema, onSchema } from "../support/database.js";
-import { migrationsFolder } from "../support/migration-folders.js";
+import {
+  laterFile,
+  migrationsFolder,
+  NEWEST_VERSION,
+  versionNameOf,
+} from "../support/migration-folders.js";
 import { historyOf } from "../support/schema-dump.js";
 
 /**
@@ -27,13 +32,13 @@ import { historyOf } from "../support/schema-dump.js";
  * old instance stopped: its leases do) and fails with `PostgresLiveLeasesError` while one is live (the
  * old instance still renewing); `allowLiveLeases` keeps the override. Nothing to apply: no look.
  */
-/** A later release's migration: the package's newest is 0002, so the next one is 0003 (a test's own file). */
-const NEXT = { "0003_next_for_1104.sql": "CREATE TABLE agboss_next_for_1104 (id integer)" };
+/** A later release's migration: the file right after the package's newest (a test's own file). */
+const NEXT = { [laterFile(1, "next_for_1104")]: "CREATE TABLE agboss_next_for_1104 (id integer)" };
 /** The package's migrations (the baseline) and the ones of the build being started (one more). */
 const BASELINE = migrationsIn();
 const FILES = migrationsIn(migrationsFolder(NEXT));
-const BASELINE_NEWEST = "2:0_1_3_steer_fence";
-const NEWEST = "3:next_for_1104";
+const BASELINE_NEWEST = versionNameOf(BASELINE.at(-1));
+const NEWEST = `${String(NEWEST_VERSION + 1)}:next_for_1104`;
 const SHORT = { maxMs: 600, pollMs: 100, capMs: 600 };
 const pools: pg.Pool[] = [];
 
