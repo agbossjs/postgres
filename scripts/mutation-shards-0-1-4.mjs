@@ -17,4 +17,12 @@ export const SHARDS_0_1_4 = {
     ],
     tests: [CONFORMANCE, "tests/stores/root-queue*.test.ts"],
   },
+  // the execution stream store (agbossjs/agboss#1613): a tree's sequences gapless whoever writes them (the head upserted and
+  // locked in the one transaction of the append), the ring buffer's trim and its beginning that never moves back, the head and
+  // the page read in one statement, the sweep of ended trees' streams, the refusal of an erased tree's stream both ways
+  "execution-stream": {
+    timeoutMS: 120_000,
+    mutate: ["src/stores/postgres-execution-stream.repository.ts", "src/stores/stream/*.ts"],
+    tests: [CONFORMANCE, "tests/stores/execution-stream*.test.ts"],
+  },
 };

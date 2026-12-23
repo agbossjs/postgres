@@ -76,6 +76,10 @@ import { ExecutionRecordRepository } from '@agboss/core';
 import { ExecutionRecordStatus } from '@agboss/core';
 import { ExecutionRecordStatusQuery } from '@agboss/core/stores';
 import { ExecutionSteerEntry } from '@agboss/core';
+import { ExecutionStreamAppendOptions } from '@agboss/core';
+import { ExecutionStreamRepository } from '@agboss/core';
+import { ExecutionStreamSlice } from '@agboss/core';
+import { ExecutionStreamTreeKey } from '@agboss/core';
 import { ExecutionTree } from '@agboss/core';
 import { ExecutionTree as ExecutionTree_2 } from '@agboss/core/stores';
 import { ExecutionTreeRepository } from '@agboss/core';
@@ -158,6 +162,7 @@ import { RunningRootPage } from '@agboss/core';
 import { SchemaSetup } from '@agboss/core/stores';
 import { ScopedTreePage } from '@agboss/core';
 import type { SecretRef } from '@agboss/core';
+import { SequencedExecutionEvent } from '@agboss/core';
 import type { SetAsideMailbox } from '@agboss/core/stores';
 import { StatusContext } from '@agboss/core/stores';
 import type { SteerClaim } from '@agboss/core';
@@ -232,10 +237,10 @@ export interface MigrationReport {
 }
 
 // @public
-export const POSTGRES_DURABLE_STORES: readonly [typeof PostgresExecutionTreeRepository, typeof PostgresExecutionRecordRepository, typeof PostgresPausedExecutionRepository, typeof PostgresCheckpointSaver, typeof PostgresExecutionAuditLogRepository, typeof PostgresCostLedgerRepository, typeof PostgresExecutionHistoryRepository, typeof PostgresMeshRequestRepository, typeof PostgresA2ATaskRepository, typeof PostgresA2ADirectMessageRepository, typeof PostgresRootExecutionQueueRepository];
+export const POSTGRES_DURABLE_STORES: readonly [typeof PostgresExecutionTreeRepository, typeof PostgresExecutionRecordRepository, typeof PostgresPausedExecutionRepository, typeof PostgresCheckpointSaver, typeof PostgresExecutionAuditLogRepository, typeof PostgresCostLedgerRepository, typeof PostgresExecutionHistoryRepository, typeof PostgresMeshRequestRepository, typeof PostgresA2ATaskRepository, typeof PostgresA2ADirectMessageRepository, typeof PostgresRootExecutionQueueRepository, typeof PostgresExecutionStreamRepository];
 
 // @public
-export const POSTGRES_STORES: readonly [typeof PostgresExecutionLeaseRepository, typeof PostgresChildExecutionQueueRepository, typeof PostgresRateLimitRepository, typeof PostgresFencedEffectRepository, typeof PostgresOutboundCallRepository, typeof PostgresExecutionTreeRepository, typeof PostgresExecutionRecordRepository, typeof PostgresPausedExecutionRepository, typeof PostgresCheckpointSaver, typeof PostgresExecutionAuditLogRepository, typeof PostgresCostLedgerRepository, typeof PostgresExecutionHistoryRepository, typeof PostgresMeshRequestRepository, typeof PostgresA2ATaskRepository, typeof PostgresA2ADirectMessageRepository, typeof PostgresRootExecutionQueueRepository];
+export const POSTGRES_STORES: readonly [typeof PostgresExecutionLeaseRepository, typeof PostgresChildExecutionQueueRepository, typeof PostgresRateLimitRepository, typeof PostgresFencedEffectRepository, typeof PostgresOutboundCallRepository, typeof PostgresExecutionTreeRepository, typeof PostgresExecutionRecordRepository, typeof PostgresPausedExecutionRepository, typeof PostgresCheckpointSaver, typeof PostgresExecutionAuditLogRepository, typeof PostgresCostLedgerRepository, typeof PostgresExecutionHistoryRepository, typeof PostgresMeshRequestRepository, typeof PostgresA2ATaskRepository, typeof PostgresA2ADirectMessageRepository, typeof PostgresRootExecutionQueueRepository, typeof PostgresExecutionStreamRepository];
 
 // @public
 export class PostgresA2ADirectMessageRepository extends A2ADirectMessageRepository {
@@ -551,6 +556,22 @@ export class PostgresExecutionRecordRepository extends ExecutionRecordRepository
     turnNumber(tenantId: string, threadId: string, turnId: string): Promise<number>;
     // (undocumented)
     uncovered(tenantId: string, threadId: string, memory: string): Promise<Turn[]>;
+}
+
+// @public
+export class PostgresExecutionStreamRepository extends ExecutionStreamRepository {
+    constructor(connection: PostgresConnection);
+    // (undocumented)
+    appendBatch(tree: ExecutionStreamTreeKey, events: readonly Omit<SequencedExecutionEvent, "sequence">[], options: ExecutionStreamAppendOptions): Promise<number>;
+    static readonly dataMap: DataMap;
+    // (undocumented)
+    deleteExpired(cutoff: Date, isEnded: EndedTree_2): Promise<number>;
+    readonly eraseData: (target: ErasureTarget) => Promise<StoreErasure>;
+    readonly holdsDataOf: (tree: ProbedTree) => Promise<boolean>;
+    // (undocumented)
+    ping(): Promise<void>;
+    // (undocumented)
+    readAfter(tree: ExecutionTree, afterSequence: number, limit: number): Promise<ExecutionStreamSlice | undefined>;
 }
 
 // @public
@@ -1120,6 +1141,10 @@ export interface SchemaVersions {
 // src/stores/postgres-execution-record.repository.ts - (ae-undocumented) Missing documentation for "savePauseAnswer".
 // src/stores/postgres-execution-record.repository.ts - (ae-undocumented) Missing documentation for "markPauseAnswerNotTaken".
 // src/stores/postgres-execution-record.repository.ts - (ae-undocumented) Missing documentation for "findPauseAnswersByTenantIdAndRootExecutionId".
+// src/stores/postgres-execution-stream.repository.ts - (ae-undocumented) Missing documentation for "ping".
+// src/stores/postgres-execution-stream.repository.ts - (ae-undocumented) Missing documentation for "appendBatch".
+// src/stores/postgres-execution-stream.repository.ts - (ae-undocumented) Missing documentation for "readAfter".
+// src/stores/postgres-execution-stream.repository.ts - (ae-undocumented) Missing documentation for "deleteExpired".
 // src/stores/postgres-execution-tree.repository.ts - (ae-undocumented) Missing documentation for "ping".
 // src/stores/postgres-execution-tree.repository.ts - (ae-undocumented) Missing documentation for "saveIfAbsentInTree".
 // src/stores/postgres-execution-tree.repository.ts - (ae-undocumented) Missing documentation for "findByIdInTree".

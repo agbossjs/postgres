@@ -8,6 +8,7 @@ import { PostgresExecutionHistoryRepository } from "./stores/postgres-execution-
 import { PostgresExecutionLeaseRepository } from "./stores/postgres-execution-lease.repository.js";
 import { PostgresExecutionRecordRepository } from "./stores/postgres-execution-record.repository.js";
 import { PostgresExecutionTreeRepository } from "./stores/postgres-execution-tree.repository.js";
+import { PostgresExecutionStreamRepository } from "./stores/postgres-execution-stream.repository.js";
 import { PostgresFencedEffectRepository } from "./stores/postgres-fenced-effect.repository.js";
 import { PostgresMeshRequestRepository } from "./stores/postgres-mesh-request.repository.js";
 import { PostgresOutboundCallRepository } from "./stores/postgres-outbound-call.repository.js";
@@ -35,6 +36,7 @@ export const POSTGRES_DURABLE_STORES = [
   PostgresA2ATaskRepository,
   PostgresA2ADirectMessageRepository,
   PostgresRootExecutionQueueRepository,
+  PostgresExecutionStreamRepository,
 ] as const;
 
 /**

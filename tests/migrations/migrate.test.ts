@@ -71,6 +71,8 @@ describe("migratePostgres (AC5)", () => {
       "agboss_execution_lease_events",
       "agboss_execution_leases",
       "agboss_execution_records",
+      "agboss_execution_stream_events",
+      "agboss_execution_stream_heads",
       "agboss_execution_summaries",
       "agboss_execution_tree_keys",
       "agboss_fenced_effect_business_results",

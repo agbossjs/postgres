@@ -23,6 +23,7 @@ const ONLY_BASELINE = {
   "0002_0_1_3_steer_fence.sql": null,
   "0003_0_1_4_build_workers.sql": null,
   "0004_0_1_4_root_queue.sql": null,
+  "0005_0_1_4_execution_stream.sql": null,
 };
 
 const columnsOf = async (url: string, table: string): Promise<Record<string, unknown>[]> =>

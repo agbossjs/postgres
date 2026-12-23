@@ -69,5 +69,6 @@ export { PostgresMeshRequestRepository } from "./stores/postgres-mesh-request.re
 export { PostgresOutboundCallRepository } from "./stores/postgres-outbound-call.repository.js";
 export { PostgresA2ATaskRepository } from "./stores/postgres-a2a-task.repository.js";
 export { PostgresRootExecutionQueueRepository } from "./stores/postgres-root-execution-queue.repository.js";
+export { PostgresExecutionStreamRepository } from "./stores/postgres-execution-stream.repository.js";
 export type { ProbedTree } from "./stores/erasure/holds-data.js";
 export { PostgresA2ADirectMessageRepository } from "./stores/postgres-a2a-direct-message.repository.js";

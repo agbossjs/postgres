@@ -39,6 +39,7 @@ jobs:
             checkpoints,
             rag,
             root-queue,
+            execution-stream,
           ]
     services:
       postgres:

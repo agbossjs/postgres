@@ -278,6 +278,7 @@ export const NON_SHARDED_SRC = new Set([
   "src/stores/data-maps/pause-maps.ts",
   "src/stores/data-maps/record-maps.ts",
   "src/stores/data-maps/service-maps.ts",
+  "src/stores/data-maps/stream-maps.ts",
 ]);
 
 /** The shard `MUTATION_SHARD` names (default `fencing`); a name of none fails. */

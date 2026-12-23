@@ -19,6 +19,7 @@ import {
   PostgresExecutionAuditLogRepository,
   PostgresExecutionLeaseRepository,
   PostgresExecutionRecordRepository,
+  PostgresExecutionStreamRepository,
   PostgresExecutionTreeRepository,
   PostgresFencedEffectRepository,
   PostgresMeshRequestRepository,
@@ -150,6 +151,11 @@ storeConformance({
           seam.application,
           new RandomIdGenerator(),
         ),
+    ),
+    // agbossjs/agboss#1613: the execution stream, polled by its readers (no watchTree)
+    executionStream: postgresStore(
+      database,
+      (connection) => new PostgresExecutionStreamRepository(connection),
     ),
     executionTree: postgresStore(
       database,

@@ -35,6 +35,7 @@ describe("the package's migration files", () => {
       "2:0_1_3_steer_fence",
       "3:0_1_4_build_workers",
       "4:0_1_4_root_queue",
+      "5:0_1_4_execution_stream",
     ]);
     expect(newestVersionOf(files)).toBe(NEWEST_VERSION);
     expect(files.every((file) => file.checksum === checksumOf(file.sql))).toBe(true);

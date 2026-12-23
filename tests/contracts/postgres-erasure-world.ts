@@ -15,6 +15,7 @@ import {
   PostgresExecutionHistoryRepository,
   PostgresExecutionLeaseRepository,
   PostgresExecutionRecordRepository,
+  PostgresExecutionStreamRepository,
   PostgresExecutionTreeRepository,
   PostgresFencedEffectRepository,
   PostgresMeshRequestRepository,
@@ -126,6 +127,7 @@ export function postgresErasureTarget(database: TestDatabase): ErasureContractTa
             seam.application,
             new RecordingLogger(),
           ),
+          executionStreams: new PostgresExecutionStreamRepository(connection),
           rootQueue: new PostgresRootExecutionQueueRepository(
             connection,
             seam.clock,
