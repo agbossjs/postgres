@@ -50,7 +50,7 @@ export function eventOf(
     ...(row.parent_execution_id === null ? {} : { parentExecutionId: row.parent_execution_id }),
     workflow,
     // the column holds exactly what `appendBatch` wrote, an object that names its kind (checked)
-    event: EventRecord.parse(JSON.parse(event)) as unknown as SequencedExecutionEvent["event"],
+    event: EventRecord.parse(JSON.parse(event)) as SequencedExecutionEvent["event"],
   };
 }
 
