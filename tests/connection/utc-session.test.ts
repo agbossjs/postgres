@@ -2,7 +2,12 @@ import pg from "pg";
 import { afterEach, describe, expect, it } from "vitest";
 import { PostgresConnection } from "../../src/index.js";
 import { poolOptionsOf } from "../../src/connection/pool-options.js";
-import { inSession, SET_UTC, sessionStatementsOf } from "../../src/connection/utc-session.js";
+import {
+  inSession,
+  SET_READ_COMMITTED,
+  SET_UTC,
+  sessionStatementsOf,
+} from "../../src/connection/utc-session.js";
 
 /**
  * Every session is in UTC and in the configured schema whatever the URL says (agbossjs/agboss#1307):
@@ -31,15 +36,19 @@ function recordingClient(failing = ""): {
 }
 
 describe("the session of a connection", () => {
-  it("is UTC, and the schema's search_path when one is configured, quoted", () => {
-    expect(sessionStatementsOf(undefined)).toEqual([SET_UTC]);
-    expect(sessionStatementsOf("app_a")).toEqual([SET_UTC, 'SET search_path TO "app_a"']);
+  it("is UTC and read committed, and the schema's search_path when one is configured, quoted", () => {
+    expect(sessionStatementsOf(undefined)).toEqual([SET_UTC, SET_READ_COMMITTED]);
+    expect(sessionStatementsOf("app_a")).toEqual([
+      SET_UTC,
+      SET_READ_COMMITTED,
+      'SET search_path TO "app_a"',
+    ]);
   });
 
   it("is sent in order, and a statement that fails rejects (the pool then ends the connection)", async () => {
     const ok = recordingClient();
     await inSession(ok.client, "app_a");
-    expect(ok.sent).toEqual([SET_UTC, 'SET search_path TO "app_a"']);
+    expect(ok.sent).toEqual([SET_UTC, SET_READ_COMMITTED, 'SET search_path TO "app_a"']);
 
     const refused = recordingClient(SET_UTC);
     const hook = poolOptionsOf({ url: "postgres://h/d", schema: "app_a" }).onConnect;
@@ -58,7 +67,7 @@ describe("the session of a connection", () => {
     const hook = poolOptionsOf({ url: "postgres://h/d", schema: "app_b" }).onConnect;
     await Promise.resolve(hook?.(client));
 
-    expect(sent).toEqual([SET_UTC, 'SET search_path TO "app_b"']);
+    expect(sent).toEqual([SET_UTC, SET_READ_COMMITTED, 'SET search_path TO "app_b"']);
     expect(Reflect.get(connection.pool, "options")).toMatchObject({
       onConnect: expect.any(Function),
     });
