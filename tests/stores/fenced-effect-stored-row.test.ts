@@ -5,7 +5,8 @@ import { recordedPool } from "./recorded-pool.js";
 
 /**
  * Which rows a fenced effect's replay reads, with no database (agbossjs/agboss#508, #1317d): a
- * step's key one row by its step; a business key one row by its identity under the advisory lock,
+ * step's key one row by its step; a business key one row by its identity under the advisory lock of
+ * each of its digests (#1628),
  * and — after a rotation of the idempotency secret — a second by the previous digest, only when the
  * first found none and only when there is a previous one.
  */
@@ -38,16 +39,25 @@ describe("storedRowOf", () => {
   });
 
   it("a business key is read by its identity, found: no second read", async () => {
-    // the first answer is the advisory lock's, the second the row
-    const found = await read({ businessKey: "d-new", previousBusinessKey: "d-old" }, [[{}], [ROW]]);
+    // the first two answers are the advisory locks', the third the row
+    const found = await read({ businessKey: "d-new", previousBusinessKey: "d-old" }, [
+      [{}],
+      [{}],
+      [ROW],
+    ]);
 
     expect(found.row).toEqual(ROW);
     expect(found.reads.map(({ values }) => values)).toEqual([["default", "charge", "d-new"]]);
-    // the key's own identity is what the advisory lock is taken on, before any read
-    const lock = found.sent.find(({ sql }) => sql.includes("pg_advisory_xact_lock"));
-    expect(lock?.values).toEqual([JSON.stringify(["default", "charge", "d-new"])]);
-    const at = (needle: string): number => found.sent.findIndex(({ sql }) => sql.includes(needle));
-    expect(at("pg_advisory_xact_lock")).toBeLessThan(at("agboss_fenced_effect_business_results"));
+    // the key's identity under each digest is what the advisory locks are taken on, in one order, before any read
+    const isLock = ({ sql }: { readonly sql: string }): boolean =>
+      sql.includes("pg_advisory_xact_lock");
+    expect(found.sent.filter(isLock).map(({ values }) => values)).toEqual([
+      [JSON.stringify(["default", "charge", "d-new"])],
+      [JSON.stringify(["default", "charge", "d-old"])],
+    ]);
+    expect(found.sent.findLastIndex(isLock)).toBeLessThan(
+      found.sent.findIndex(({ sql }) => sql.includes("agboss_fenced_effect_business_results")),
+    );
   });
 
   it("none under the new digest and none previous: one read, no row", async () => {
@@ -60,10 +70,12 @@ describe("storedRowOf", () => {
   it("after a rotation: none under the new digest, the row under the previous one", async () => {
     const rotated = await read({ businessKey: "d-new", previousBusinessKey: "d-old" }, [
       [{}],
+      [{}],
       [],
       [ROW],
     ]);
     const neither = await read({ businessKey: "d-new", previousBusinessKey: "d-old" }, [
+      [{}],
       [{}],
       [],
       [],
