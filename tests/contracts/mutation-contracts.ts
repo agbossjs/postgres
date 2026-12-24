@@ -22,6 +22,8 @@ export const CONTRACTS_OF_SHARD: Readonly<Record<string, readonly (keyof StoreSe
   "execution-tree": ["executionTree"],
   checkpoints: ["checkpointSaver"],
   money: ["costLedger", "rateLimit", "childExecutionQueue"],
+  "root-queue": ["rootExecutionQueue"],
+  "execution-stream": ["executionStream"],
 };
 
 /** `stores` with the contracts `MUTATION_SHARD` needs, or all of them when it names no shard of the map. */

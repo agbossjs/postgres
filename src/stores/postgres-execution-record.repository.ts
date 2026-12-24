@@ -20,10 +20,8 @@ import {
   type ThreadStatusTransition,
   type Turn,
   type TurnOutcome,
-  ExecutionError,
 } from "@agboss/core";
 import {
-  idGeneratorNameOf,
   type EndedTree,
   type ExecutionRecordStatusQuery,
   type Page,
@@ -31,7 +29,6 @@ import {
 } from "@agboss/core/stores";
 import { PostgresConnection } from "../connection/postgres-connection.js";
 import { postgresBuildStore } from "./builds/postgres-build-store.js";
-import { pauseAnswerOfJson } from "./framework-json.js";
 import { completeRecord } from "./records/record-complete.js";
 import { completeUnlessInterrupted } from "./records/record-interrupt.js";
 import * as memories from "./records/record-memory.js";
@@ -39,10 +36,10 @@ import * as reads from "./records/record-reads.js";
 import * as writes from "./records/record-writes.js";
 import { reachedRuns } from "./records/record-reach.js";
 import { deleteIdleThreads, newIdleCursors } from "./records/record-idle.js";
+import { appendRecord, appendRecordIfRunAbsent } from "./records/record-append.js";
+import { createdThread } from "./records/record-mint.js";
+import { pruneThreadRecords } from "./records/record-prune.js";
 import { forgottenStatus, historyOf } from "./status-log.js";
-
-/** How many minted ids a new thread tries before it gives up (agbossjs/agboss#550). */
-const MINTED_THREAD_TRIES = 100;
 
 /**
  * `ExecutionRecordRepository` on PostgreSQL (#265 S30, #482): threads with their owners, one
@@ -97,25 +94,9 @@ export class PostgresExecutionRecordRepository extends ExecutionRecordRepository
     return reachedRuns(this.connection.pool, scope, page);
   }
 
-  /**
-   * A new thread (agbossjs/agboss#550): a caller's own id is kept as it is (the first one keeps it);
-   * a minted one the tenant has already — an `IdGenerator` that repeats its ids — is never handed
-   * out: the next one is minted, at most `MINTED_THREAD_TRIES` times, then `ExecutionError.ThreadIdsExhausted`
-   * (agbossjs/agboss#613).
-   */
-  async createThread(thread: NewThread): Promise<string> {
-    if (thread.threadId !== undefined) {
-      await writes.createOwnThread(this.connection.pool, thread, thread.threadId, this.clock.now());
-      return thread.threadId;
-    }
-    for (let tries = 0; tries < MINTED_THREAD_TRIES; tries += 1) {
-      const id = this.idGenerator.newThreadId();
-      if (await writes.createThread(this.connection.pool, thread, id, this.clock.now())) return id;
-    }
-    throw new ExecutionError.ThreadIdsExhausted({
-      generator: idGeneratorNameOf(this.idGenerator),
-      tries: MINTED_THREAD_TRIES,
-    });
+  /** A new thread (agbossjs/agboss#550, #613): a caller's own id kept, a minted one never handed out twice. */
+  createThread(thread: NewThread): Promise<string> {
+    return createdThread(this.connection.pool, thread, this.clock, this.idGenerator);
   }
   async hasThread(workflow: string, tenantId: string, threadId: string): Promise<boolean> {
     return (await this.threadOwner(workflow, tenantId, threadId)) !== undefined;
@@ -128,7 +109,17 @@ export class PostgresExecutionRecordRepository extends ExecutionRecordRepository
     return writes.threadOwnerOf(this.connection.pool, workflow, tenantId, threadId);
   }
   append(record: NewTurn, context?: StatusContext): Promise<Turn> {
-    return writes.appendRecord(this.connection.pool, record, { now: this.clock.now(), context });
+    return appendRecord(this.connection.pool, record, { now: this.clock.now(), context });
+  }
+  /** The run's record written once, whoever of the ingress and the worker comes first (agbossjs/agboss#1614). */
+  appendIfRunAbsent(
+    record: NewTurn,
+    context?: StatusContext,
+  ): Promise<{ readonly turn: Turn; readonly isNew: boolean }> {
+    return appendRecordIfRunAbsent(this.connection.pool, record, {
+      now: this.clock.now(),
+      context,
+    });
   }
   async complete(id: string, outcome: TurnOutcome, context?: StatusContext): Promise<void> {
     await completeRecord(this.connection.pool, id, outcome, { now: this.clock.now(), context });
@@ -161,6 +152,15 @@ export class PostgresExecutionRecordRepository extends ExecutionRecordRepository
   }
   deleteIdleThreads(cutoffs: ReadonlyMap<string, Date>, isEnded: EndedTree): Promise<number> {
     return deleteIdleThreads(this.connection.pool, cutoffs, isEnded, this.#idleCursors);
+  }
+  /** The sliding window of an active thread (agbossjs/agboss#1661): the ended records older than the newest `keepLatest`. */
+  pruneThreadTurns(
+    ...[tenantId, threadId, keepLatest, compactions = [], isPinned]: Parameters<
+      ExecutionRecordRepository["pruneThreadTurns"]
+    >
+  ): Promise<number> {
+    const window = { keepLatest, compactions, isPinned };
+    return pruneThreadRecords(this.connection.pool, { tenantId, threadId }, window);
   }
   lastTurns(tenantId: string, threadId: string, limit: number): Promise<Turn[]> {
     return reads.lastRecordsOf(this.connection.pool, tenantId, threadId, limit);
@@ -215,11 +215,10 @@ export class PostgresExecutionRecordRepository extends ExecutionRecordRepository
   ): Promise<void> {
     return writes.markPauseAnswerNotTaken(this.connection.pool, tenantId, rootExecutionId, answer);
   }
-  async findPauseAnswersByTenantIdAndRootExecutionId(
+  findPauseAnswersByTenantIdAndRootExecutionId(
     tenantId: string,
     rootExecutionId: string,
   ): Promise<PauseAnswerRecord[]> {
-    const texts = await writes.pauseAnswerTextsOf(this.connection.pool, tenantId, rootExecutionId);
-    return texts.map(pauseAnswerOfJson);
+    return writes.pauseAnswersOf(this.connection.pool, tenantId, rootExecutionId);
   }
 }

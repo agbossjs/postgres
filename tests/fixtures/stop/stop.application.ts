@@ -164,5 +164,6 @@ export class StopDatabaseStorage {}
   storage: StopDatabaseStorage,
   workflows: [StopBatchWorkflow, StopItemWorkflow],
   budgets: [StopApplicationBudget, StopTenantBudget, StopExecutionBudget],
+  retention: { runTtl: hours(24) },
 })
 export class StopApplication {}

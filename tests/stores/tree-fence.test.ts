@@ -1,9 +1,13 @@
 import { InterruptMode, StoreClock, StoreTimeSource } from "@agboss/core";
 import { VirtualClock } from "@agboss/core/testing";
+import { effectKeyForTesting } from "@agboss/core/testing/contracts";
 import { seconds } from "@agboss/core/units";
 import pg from "pg";
 import { describe, expect, it } from "vitest";
-import { PostgresExecutionLeaseRepository } from "../../src/index.js";
+import {
+  PostgresExecutionLeaseRepository,
+  PostgresFencedEffectRepository,
+} from "../../src/index.js";
 import { onSchema, testDatabase } from "../support/database.js";
 import { TestApplicationContext } from "../support/application-context.js";
 import { blockedBy } from "../support/held-write.js";
@@ -109,5 +113,47 @@ describe("the fence of a pause follows the root lease's token", () => {
     expect(taken?.token).toBe(1);
     expect(taken?.takenOverFrom).toBeUndefined();
     expect(await leases.isCancelRequested(tree("fence-3"))).toBe(true);
+  });
+});
+
+describe("a child's fenced write held open", () => {
+  it("never blocks its root's renewal, release or take by another instance", async () => {
+    const [a, b] = [leasesOn("instance-1"), leasesOn("instance-2")];
+    const root = await a.acquire("acme", "open-root", seconds(60));
+    const child = await b.acquire("acme", "open-child", seconds(60));
+    if (root === undefined || child === undefined) throw new Error("the leases were not taken");
+    const effects = new PostgresFencedEffectRepository(
+      connectionTo(database.url()),
+      new StoreClock(StoreTimeSource.Test, new VirtualClock()),
+    );
+    const key = effectKeyForTesting({
+      scopeKey: "acme:open-child",
+      tenantId: "acme",
+      leaseExecutionId: "open-child",
+      rootExecutionId: "open-root",
+      token: child.token,
+      idempotencyKey: "open-child:charge:1",
+      name: "charge",
+    });
+    const ends: (() => void)[] = [];
+    const held = new Promise<void>((resolve) => ends.push(resolve));
+    let write: Promise<unknown> = Promise.resolve();
+    // the child's transaction holds its lease row, its mark and its root's fence row
+    await new Promise<void>((entered, refused) => {
+      write = effects.runOnce(key, async () => {
+        entered();
+        await held;
+        return { child: true };
+      });
+      write.catch(refused);
+    });
+
+    expect(await a.renew(root, seconds(60))).toBeGreaterThan(0);
+    await a.release(root);
+    const taken = await b.acquire("acme", "open-root", seconds(60));
+
+    expect(taken?.token).toBe(root.token + 1);
+    for (const end of ends) end();
+    await expect(write).resolves.toMatchObject({ status: "ran" });
   });
 });

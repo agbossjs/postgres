@@ -19,12 +19,14 @@ import {
   PostgresExecutionAuditLogRepository,
   PostgresExecutionLeaseRepository,
   PostgresExecutionRecordRepository,
+  PostgresExecutionStreamRepository,
   PostgresExecutionTreeRepository,
   PostgresFencedEffectRepository,
   PostgresMeshRequestRepository,
   PostgresOutboundCallRepository,
   PostgresPausedExecutionRepository,
   PostgresRateLimitRepository,
+  PostgresRootExecutionQueueRepository,
   POSTGRES_STORES,
 } from "../../src/index.js";
 import { onSchema, testDatabase, truncateAll } from "../support/database.js";
@@ -150,6 +152,12 @@ storeConformance({
           new RandomIdGenerator(),
         ),
     ),
+    // agbossjs/agboss#1613: the execution stream, polled by its readers (no watchTree)
+    executionStream: postgresStore(
+      database,
+      (connection, seam) =>
+        new PostgresExecutionStreamRepository(connection, seam.clock, new RecordingLogger()),
+    ),
     executionTree: postgresStore(
       database,
       (connection) => new PostgresExecutionTreeRepository(connection),
@@ -167,6 +175,20 @@ storeConformance({
       database,
       (connection, seam) => new PostgresPausedExecutionRepository(connection, seam.clock),
     ),
+    // agbossjs/agboss#1614: the durable root queue; its watch is a LISTEN on the channel every statement that queues a root notifies
+    rootExecutionQueue: {
+      ...postgresStore(
+        database,
+        (connection, seam) =>
+          new PostgresRootExecutionQueueRepository(
+            connection,
+            seam.clock,
+            seam.application,
+            new RecordingLogger(),
+          ),
+      ),
+      capabilities: [StoreCapability.WatchQueued],
+    },
     rateLimit: postgresStore(
       database,
       (connection, seam) =>

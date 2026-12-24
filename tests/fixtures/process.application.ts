@@ -139,7 +139,7 @@ export class ProcessMesh {}
     SpendExecutionBudget,
   ],
   executionLimits: { maxConcurrentSteps: 1 },
-  retention: { executionRecords: hours(24) },
+  retention: { executionRecords: hours(24), runTtl: hours(24) },
   endpoints: [ProcessA2AEndpoint],
   mesh: ProcessMesh,
   providers: [

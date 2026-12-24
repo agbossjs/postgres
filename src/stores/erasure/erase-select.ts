@@ -71,6 +71,16 @@ export async function reachOf(
   return { scope, roots, executions, threads };
 }
 
+/**
+ * What an owner's threads add. A collection that carries the owner is selected by it (and by root and execution), never by a
+ * thread id another claim named: of its rows only one that names no owner is the owner's by lying in such a thread, and a row
+ * another owner names is never taken through a thread.
+ */
+const throughThreads = (thread: string, owner: string | undefined, threads: string): string => {
+  const inThreads = `${thread} = ANY(${threads}::text[])`;
+  return owner === undefined ? inThreads : `(${inThreads} AND COALESCE(${owner}, '') = '')`;
+};
+
 /** The `WHERE` of a collection below a tenant: any key it shares with the scope reaches a row. */
 function belowTenant(
   collection: DataMapCollection,
@@ -97,13 +107,8 @@ function belowTenant(
       : [keys[DataKey.Thread], reach.scope.threadId];
   if (ownKey !== undefined) alternatives.push(`${ownKey} = ${at(ownValue)}`);
   const thread = keys[DataKey.Thread];
-  // a collection that carries the owner is selected by it (and by root and execution), never by a thread id another claim named
-  if (
-    thread !== undefined &&
-    keys[DataKey.Owner] === undefined &&
-    reach.scope.kind === ErasureKind.Owner
-  )
-    alternatives.push(`${thread} = ANY(${at(reach.threads)}::text[])`);
+  if (thread !== undefined && reach.scope.kind === ErasureKind.Owner)
+    alternatives.push(throughThreads(thread, keys[DataKey.Owner], at(reach.threads)));
   if (alternatives.length === 0) return undefined;
   return { sql: `${tenant} = $${String(first)} AND (${alternatives.join(" OR ")})`, values };
 }

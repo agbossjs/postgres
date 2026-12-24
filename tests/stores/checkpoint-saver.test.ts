@@ -49,6 +49,44 @@ describe("PostgresCheckpointSaver", () => {
     expect(earlier?.checkpoint.channel_values).toEqual({ a: "one", b: "two" });
   });
 
+  it("a compressed payload's envelope (agbossjs/agboss#1661, `agboss:cmp:v1b:`) survives the checkpoint's columns byte for byte", async () => {
+    // the core compresses above the saver: what reaches it is opaque bytes and the marker object, both kept as they are
+    const binary = Buffer.concat([
+      Buffer.from("agboss:cmp:v1b:gzip:42:"),
+      Buffer.from([0, 1, 254, 255]),
+    ]);
+    const marker = { "$agboss-compressed": 1, d: "agboss:cmp:v1:gzip:42:H4sIAAAAAAAAA-0" };
+    const saver = new PostgresCheckpointSaver(connectionTo(database.url()));
+    const put = await saver.put(
+      thread("envelope-1"),
+      { ...emptyCheckpoint(), id: "c-1", channel_values: { big: marker, raw: binary } },
+      META(1),
+      { big: 1, raw: 1 },
+    );
+    await saver.putWrites(
+      put,
+      [
+        ["big", marker],
+        ["raw", binary],
+      ],
+      "task-1",
+    );
+
+    const read = await saver.getTuple(thread("envelope-1"));
+
+    const bytesOf = (value: unknown): string => Buffer.from(value as Uint8Array).toString("hex");
+    const values = read?.checkpoint.channel_values;
+    expect(values?.big).toEqual(marker);
+    expect(bytesOf(values?.raw)).toBe(binary.toString("hex"));
+    const writes = read?.pendingWrites ?? [];
+    expect(writes.map(([task, channel]) => [task, channel])).toEqual([
+      ["task-1", "big"],
+      ["task-1", "raw"],
+    ]);
+    expect(writes[0]?.[2]).toEqual(marker);
+    expect(bytesOf(writes[1]?.[2])).toBe(binary.toString("hex"));
+  });
+
   it("a row carries the tenant and the root its config named, and the default tenant when it named none", async () => {
     const saver = new PostgresCheckpointSaver(connectionTo(database.url()));
     const put = (id: string, fields: Record<string, unknown>) =>

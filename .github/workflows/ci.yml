@@ -241,6 +241,8 @@ jobs:
             execution-tree,
             checkpoints,
             rag,
+            root-queue,
+            execution-stream,
           ]
     services:
       postgres:
@@ -310,7 +312,7 @@ jobs:
         uses: actions/cache@v6
         with:
           path: reports/stryker-incremental-${{ matrix.shard }}.json
-          key: stryker-${{ matrix.shard }}-${{ hashFiles('stryker.config.mjs', 'scripts/mutation-shards.mjs', 'vitest.mutation.config.ts') }}-${{ github.sha }}
+          key: stryker-${{ matrix.shard }}-${{ hashFiles('stryker.config.mjs', 'scripts/mutation-shards.mjs', 'scripts/mutation-shards-0-1-4.mjs', 'vitest.mutation.config.ts') }}-${{ github.sha }}
           restore-keys: stryker-${{ matrix.shard }}-${{ hashFiles('stryker.config.mjs', 'scripts/mutation-shards.mjs', 'vitest.mutation.config.ts') }}-
 
       - name: Mutation testing of the shard (break below 100 % killed or justified)

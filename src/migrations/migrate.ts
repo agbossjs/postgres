@@ -3,6 +3,8 @@ import { z } from "zod";
 import { migrationsIn, newestVersionOf, type MigrationFile } from "./files.js";
 import { appliedMigrationsOf, HISTORY_TABLE, pendingMigrations } from "./history.js";
 import { refuseLiveLeases } from "./live-leases.js";
+import { MigrationSafety } from "@agboss/core/stores";
+import { PostgresStopRequiredError } from "../errors.js";
 import { inTransaction } from "../connection/transaction.js";
 import { onConnectOf } from "../connection/utc-session.js";
 import { checkedSchemaOf, quotedIdentifier } from "../connection/settings.js";
@@ -28,10 +30,16 @@ export interface MigratePostgresOptions {
    * upgrade is stop the old instances → migrate → deploy.
    */
   readonly allowLiveLeases?: boolean;
+  /**
+   * Apply only what the previous version survives (agbossjs/agboss#1617, ADR-0044): a database already migrated with a
+   * pending step that is not annotated `online-safe` is refused (`PostgresStopRequiredError`) before any step is applied.
+   * A new database is never refused: nobody reads an old schema there.
+   */
+  readonly onlineOnly?: boolean;
 }
 
 /**
- * What `migrateWith` takes: `MigratePostgresOptions`, its schema possibly unset by name (the start
+ * What `migrateWith' takes: `MigratePostgresOptions`, its schema possibly unset by name (the start
  * check passes the connection's, which may be unset).
  */
 export interface MigrationRunOptions extends Omit<MigratePostgresOptions, "schema"> {
@@ -102,6 +110,7 @@ export async function migrateWith(
         schema,
         signal: options.signal,
         allowLiveLeases: options.allowLiveLeases,
+        onlineOnly: options.onlineOnly,
       };
       return await underLock(client, () => migrateLocked(run));
     } finally {
@@ -157,6 +166,22 @@ interface MigrationRun {
   readonly schema: string | undefined;
   readonly signal: AbortSignal | undefined;
   readonly allowLiveLeases: boolean | undefined;
+  readonly onlineOnly: boolean | undefined;
+}
+
+/**
+ * A database migrated before is an upgrade: with a step that stops the readers its leases are guarded (and `onlineOnly`
+ * refuses it); an online-safe step never waits for what is live — the previous version is meant to keep running.
+ */
+async function guardedUpgrade(
+  run: MigrationRun,
+  upgrade: { readonly isUpgrade: boolean; readonly pending: readonly MigrationFile[] },
+): Promise<void> {
+  const stopping = upgrade.pending.filter((file) => file.safety !== MigrationSafety.OnlineSafe);
+  if (!upgrade.isUpgrade || stopping.length === 0) return;
+  if (run.onlineOnly === true)
+    throw new PostgresStopRequiredError({ steps: stopping.map((file) => file.name) });
+  if (run.allowLiveLeases !== true) await refuseLiveLeases(run.client);
 }
 
 async function migrateLocked(run: MigrationRun): Promise<MigrationReport> {
@@ -172,10 +197,7 @@ async function migrateLocked(run: MigrationRun): Promise<MigrationReport> {
   await client.query(HISTORY_TABLE);
   const done = await appliedMigrationsOf(client);
   const pending = pendingMigrations(files, done);
-  // a database migrated before (a newest applied migration) is an upgrade: its leases are guarded
-  const newest = done.at(-1);
-  if (pending.length > 0 && newest !== undefined && run.allowLiveLeases !== true)
-    await refuseLiveLeases(client);
+  await guardedUpgrade(run, { isUpgrade: done.length > 0, pending });
   const applied: AppliedMigrationReport[] = [];
   for (const file of pending) {
     signal?.throwIfAborted();

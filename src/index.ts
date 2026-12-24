@@ -36,6 +36,7 @@ export {
   type MigratePostgresOptions,
   type MigrationReport,
 } from "./migrations/migrate.js";
+export { inspectedPostgresSchema, type InspectPostgresOptions } from "./migrations/inspect.js";
 export {
   PostgresLedgerMarkMissingError,
   PostgresLiveLeasesError,
@@ -44,10 +45,12 @@ export {
   PostgresSchemaMissingError,
   PostgresSchemaTooNewError,
   PostgresSettingsError,
+  PostgresStopRequiredError,
   type ChangedMigration,
   type PostgresLedgerMarkMissingErrorOptions,
   type PostgresLiveLeasesErrorOptions,
   type PostgresSettingsErrorOptions,
+  type PostgresStopRequiredErrorOptions,
   type SchemaVersions,
 } from "./errors.js";
 export { PostgresExecutionRecordRepository } from "./stores/postgres-execution-record.repository.js";
@@ -68,4 +71,7 @@ export { PostgresRateLimitRepository } from "./stores/postgres-rate-limit.reposi
 export { PostgresMeshRequestRepository } from "./stores/postgres-mesh-request.repository.js";
 export { PostgresOutboundCallRepository } from "./stores/postgres-outbound-call.repository.js";
 export { PostgresA2ATaskRepository } from "./stores/postgres-a2a-task.repository.js";
+export { PostgresRootExecutionQueueRepository } from "./stores/postgres-root-execution-queue.repository.js";
+export { PostgresExecutionStreamRepository } from "./stores/postgres-execution-stream.repository.js";
+export type { ProbedTree } from "./stores/erasure/holds-data.js";
 export { PostgresA2ADirectMessageRepository } from "./stores/postgres-a2a-direct-message.repository.js";

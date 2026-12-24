@@ -32,8 +32,9 @@ import {
  * fenced write reads the row ONCE after its lease and key checks, `FOR SHARE`, so it either holds the lock before the
  * cancel (the cancel then answers after the write's transaction ends) or reads the committed mark (`READ COMMITTED`
  * re-reads the row after waiting for the cancel's lock). A child's key reads its root's row; the row is seeded when
- * there is none, so there is always a row to lock. Lock order: the child's lease row, the effect marks, the fence row;
- * the root lease's token a child's pause check needs is read by a plain unlocked `SELECT`, never locked.
+ * there is none, so there is always a row to lock. Lock order: the child's lease row, the effect marks, an effect's
+ * business key (each digest of it, `business-key-digests.ts`), the fence row, a call's business key (the same, under a lock
+ * of its own); the root lease's token a child's pause check needs is read by a plain unlocked `SELECT`, never locked.
  */
 
 const MARK = `UPDATE agboss_tree_fences SET

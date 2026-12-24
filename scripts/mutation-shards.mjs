@@ -4,7 +4,7 @@
  * Read by `stryker.config.mjs` (what to mutate) and `vitest.mutation.config.ts` (what to run);
  * `MUTATION_SHARD` picks one. The tests need `AGBOSS_POSTGRES_TEST_URL`, as every test here.
  */
-const CONFORMANCE = "tests/contracts/store-conformance.test.ts";
+import { CONFORMANCE, SHARDS_0_1_4 } from "./mutation-shards-0-1-4.mjs";
 /**
  * `timeoutMS` of a shard and the `timeoutFactor` of `stryker.config.mjs` (agbossjs/agboss#1367, agbossjs/mongodb#103):
  * Stryker's limit for one mutant is `timeoutFactor` x the net time of the tests that cover it + `timeoutMS`; a static
@@ -56,10 +56,11 @@ export const SHARDS = {
     mutate: [
       "src/stores/postgres-fenced-effect.repository.ts",
       "src/connection/ambient.ts",
-      "src/stores/outbound-calls/outbound-call-lookup.ts",
       "src/stores/key-entry.ts",
+      // the lock on both digests of a business key while a secret is replaced (agbossjs/agboss#1628)
+      "src/stores/business-key-digests.ts",
       "src/stores/postgres-outbound-call.repository.ts",
-      "src/stores/outbound-calls/outbound-call-rows.ts",
+      "src/stores/outbound-calls/outbound-call-{lookup,move,rows}.ts",
       "src/stores/outbound-call-pages.ts",
     ],
     tests: [
@@ -151,7 +152,8 @@ export const SHARDS = {
     ],
     tests: [
       CONFORMANCE,
-      "tests/stores/{execution-record*,minted-thread,pause-answer-text,build-store}.test.ts",
+      "tests/contracts/thread-pruning.test.ts",
+      "tests/stores/{execution-record*,minted-thread,pause-answer-text,build-store,build-store-ensure}.test.ts",
     ],
   },
   // the erasure state of the lease store (agbossjs/agboss#1471): the job's epoch and lease (one conditional UPDATE each), the
@@ -239,6 +241,7 @@ export const SHARDS = {
     // they start and pause a server of their own: not one per mutant
     exclude: ["tests/connection/close-quiet-*.test.ts"],
   },
+  ...SHARDS_0_1_4,
 };
 
 /**
@@ -276,6 +279,7 @@ export const NON_SHARDED_SRC = new Set([
   "src/stores/data-maps/pause-maps.ts",
   "src/stores/data-maps/record-maps.ts",
   "src/stores/data-maps/service-maps.ts",
+  "src/stores/data-maps/stream-maps.ts",
 ]);
 
 /** The shard `MUTATION_SHARD` names (default `fencing`); a name of none fails. */

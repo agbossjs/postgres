@@ -13,6 +13,25 @@ import {
   Thread,
 } from "./builders.js";
 
+/**
+ * The root executions' queue (`RootExecutionQueueRepository`, agbossjs/agboss#1614, ADR-0045): a row with a business key is
+ * tombstoned (`payload` nulled, `erased` raised, the key kept until `idempotency_expires_at` so a replay is refused rather than
+ * served), a row without one deleted outright (`DELETED_ANYWAY` of the erasure).
+ */
+export const ROOT_EXECUTION_QUEUE_DATA_MAP: DataMap = {
+  collections: {
+    agboss_root_execution_queue: collection(
+      PayloadTombstone,
+      { [Tenant]: "tenant_id", [Root]: "execution_id", [Owner]: "owner_id", [Thread]: "thread_id" },
+      {
+        [Payload]: "payload",
+        [None]:
+          "tenant_id, execution_id, thread_id, owner_id, workflow, start_name, status, tenant_weight, queued_at, instance_id, claimed_at, ended_at, build_id, snapshot_hash, build_sequence, idempotency_key_digest, fingerprint, idempotency_expires_at, schedule_slot_key, target_build_id, target_profile, experiment_id, variant_id, is_shadow_dry_run, erased, payload_codec",
+      },
+    ),
+  },
+};
+
 /** The mesh MCP requests and their responses (`MeshRequestRepository`): tenant-keyed. */
 export const MESH_REQUEST_DATA_MAP: DataMap = {
   collections: {

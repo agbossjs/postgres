@@ -1,6 +1,9 @@
 import { effectKeyForTesting } from "@agboss/core/testing/contracts";
 import { describe, expect, it } from "vitest";
-import { foundRowOf } from "../../src/stores/outbound-calls/outbound-call-lookup.js";
+import {
+  foundRowOf,
+  isRecordedBefore,
+} from "../../src/stores/outbound-calls/outbound-call-lookup.js";
 import { recordedPool } from "./recorded-pool.js";
 
 /**
@@ -81,5 +84,38 @@ describe("foundRowOf", () => {
     ]);
     expect(none.row).toBeUndefined();
     expect(none.values).toHaveLength(2);
+  });
+});
+
+describe("isRecordedBefore", () => {
+  const asked = async (fields: object, answers: readonly (readonly object[])[]) => {
+    const { pool, sent } = recordedPool(answers);
+    const isRecorded = await isRecordedBefore(
+      await pool.connect(),
+      effectKeyForTesting(BASE, fields),
+    );
+    return { isRecorded, sent };
+  };
+
+  it("a step's key and a business key with one digest send nothing: the insert decides", async () => {
+    expect(await asked({}, [])).toEqual({ isRecorded: false, sent: [] });
+    expect(await asked({ businessKey: "digest-new" }, [])).toEqual({ isRecorded: false, sent: [] });
+  });
+
+  it("in a rotation: both digests locked, then the previous one looked up", async () => {
+    const rotated = { businessKey: "digest-new", previousBusinessKey: "digest-old" };
+    const found = await asked(rotated, [[], [], [{ found: 1 }]]);
+    const none = await asked(rotated, []);
+
+    expect(found.isRecorded).toBe(true);
+    expect(none.isRecorded).toBe(false);
+    for (const { sent } of [found, none]) {
+      expect(sent.map(({ sql }) => sql.includes("pg_advisory_xact_lock"))).toEqual([
+        true,
+        true,
+        false,
+      ]);
+      expect(sent[2]?.values).toEqual(["default", "charge", "digest-old"]);
+    }
   });
 });

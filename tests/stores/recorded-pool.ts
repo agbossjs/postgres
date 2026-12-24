@@ -14,7 +14,11 @@ afterEach(async () => {
   for (const pool of pools.splice(0)) await pool.end();
 });
 
-const CONTROL = /^(BEGIN|COMMIT|ROLLBACK)$/u;
+/** The transaction's own statements: `BEGIN` with the level it names (`transaction.ts`), `COMMIT`, `ROLLBACK`. */
+const CONTROL = /^(BEGIN( ISOLATION LEVEL READ COMMITTED)?|COMMIT|ROLLBACK)$/u;
+
+/** Whether `sql` is a statement of the transaction itself, never one of the store's. */
+export const isControl = (sql: string): boolean => CONTROL.test(sql);
 
 /**
  * A pool that never connects and answers `answers` in turn (empty rows after), its pool-level
@@ -58,7 +62,7 @@ function scriptOn(pool: pg.Pool, respond: Respond): Sent[] {
   const sent: Sent[] = [];
   const query = (sql: string, values: readonly unknown[] = []) => {
     sent.push({ sql, values });
-    const rows = CONTROL.test(sql) ? [] : (respond(sql, values) ?? []);
+    const rows = isControl(sql) ? [] : (respond(sql, values) ?? []);
     return Promise.resolve({ rows, rowCount: rows.length });
   };
   Reflect.set(pool, "query", query);
@@ -84,7 +88,7 @@ function recordingOn(pool: pg.Pool, answers: readonly (readonly object[])[]): Se
   const queue = [...answers];
   const query = (sql: string, values: readonly unknown[] = []) => {
     sent.push({ sql, values });
-    const rows = CONTROL.test(sql) ? [] : (queue.shift() ?? []);
+    const rows = isControl(sql) ? [] : (queue.shift() ?? []);
     return Promise.resolve({ rows, rowCount: rows.length });
   };
   Reflect.set(pool, "query", query);

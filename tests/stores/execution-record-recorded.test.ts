@@ -4,7 +4,7 @@ import { deleteIdleThreads, newIdleCursors } from "../../src/stores/records/reco
 import { claimExisting } from "../../src/stores/records/record-writes.js";
 import { completeUnlessInterrupted } from "../../src/stores/records/record-interrupt.js";
 import { outcomeOf } from "../support/stores.js";
-import { recordedPool, squeezed, type Sent } from "./recorded-pool.js";
+import { isControl, recordedPool, squeezed, type Sent } from "./recorded-pool.js";
 
 /**
  * The statements of the finish that must not land over a stop or cancel mark, and of the sweep of
@@ -16,7 +16,7 @@ const OUTCOME = outcomeOf(ExecutionRecordStatus.Answered);
 const READ = "SELECT tenant_id, run_id FROM agboss_execution_records WHERE id = $1";
 
 const inTransaction = (sent: readonly Sent[]): readonly Sent[] =>
-  sent.filter(({ sql }) => !/^(BEGIN|COMMIT|ROLLBACK)$/u.test(sql));
+  sent.filter(({ sql }) => !isControl(sql));
 const leaseStatements = (sent: readonly Sent[]): readonly Sent[] =>
   sent.filter(({ sql }) => sql.includes("agboss_tree_fences"));
 const completions = (sent: readonly Sent[]): readonly Sent[] =>

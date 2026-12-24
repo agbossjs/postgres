@@ -144,12 +144,13 @@ describe("agbossjs/agboss#1017: an answer lost in transport", () => {
     const { url, proxy } = await proxied();
     const connection = connected({ url });
     await connection.ping();
-    proxy.resetOn("COMMIT");
 
     const failure = await settle(
-      inPoolTransaction(connection.pool, (client) =>
-        client.query("UPDATE ct_rows SET v = 7 WHERE id = 1"),
-      ),
+      inPoolTransaction(connection.pool, async (client) => {
+        await client.query("UPDATE ct_rows SET v = 7 WHERE id = 1");
+        // armed here: the transaction's BEGIN names READ COMMITTED, which holds the text COMMIT too
+        proxy.resetOn("COMMIT");
+      }),
     );
 
     expect(failure).toBeInstanceOf(StoreError.OutcomeUnknown);

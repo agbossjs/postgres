@@ -25,17 +25,14 @@ import { inLongTransaction, inPoolTransaction } from "../connection/transaction.
 import { checkCancel, checkNotErased } from "./cancel-fence.js";
 import { checkFence } from "./fence.js";
 import { storeNowOf } from "./store-time.js";
-import { escapedText } from "./nul-escape.js";
-import { foundRowOf } from "./outbound-calls/outbound-call-lookup.js";
+import { foundRowOf, isRecordedBefore } from "./outbound-calls/outbound-call-lookup.js";
+import { isMoved } from "./outbound-calls/outbound-call-move.js";
 import { leaseStateIn } from "./outbound-calls/lease-state.js";
 import {
   callRecordOf,
-  storedJsonOf,
-  whereOf,
   type AsRead,
   type Change,
   type ChangeAt,
-  CHANGED_RECORD,
   SAVE,
   saveValuesOf,
 } from "./outbound-calls/outbound-call-rows.js";
@@ -49,7 +46,8 @@ import { assertKeyAtEntry } from "./key-entry.js";
  * row `SELECT … FOR UPDATE` (held at its token, not released, not expired — else
  * `ExecutionFencedError`) and the scope's mark raised, then one statement. `saveIfAbsent` is an
  * `INSERT … ON CONFLICT DO NOTHING` on the unique index of the key's identity (by step, or by
- * tenant, name and business key), so of two savers exactly one records; every move is one
+ * tenant, name and business key), so of two savers exactly one records — while a secret is replaced,
+ * under a lock on both digests of the business key (agbossjs/agboss#1628); every move is one
  * `UPDATE … WHERE` the row's status, attempt and attempt owner are as the caller read them — a
  * compare-and-set the row lock and PostgreSQL's re-check of the `WHERE` make atomic, also for one
  * business key moved under two leases that no lease lock serializes. `leaseStateOf` locks the
@@ -94,6 +92,7 @@ export class PostgresOutboundCallRepository extends OutboundCallRepository {
         attemptStartedAt: startedAt,
         firstAttemptStartedAt: startedAt,
       };
+      if (await isRecordedBefore(client, key)) return false;
       const saved = await changesOf(
         client,
         SAVE,
@@ -190,7 +189,7 @@ export class PostgresOutboundCallRepository extends OutboundCallRepository {
   /**
    * The compare-and-set of `key`'s row, fenced: `changeAt(now)` — `now` the store's time the fence
    * decided by — written under the key's lease and token only while the row is still `from`; one
-   * statement, `true` when it changed the row.
+   * statement for each identity the row can have, `true` when one changed it.
    */
   #moved(
     key: EffectKey,
@@ -198,31 +197,7 @@ export class PostgresOutboundCallRepository extends OutboundCallRepository {
     changeAt: ChangeAt,
     kind: { readonly isSend?: boolean; readonly isPayload?: boolean } = {},
   ): Promise<boolean> {
-    return this.#fenced(key, kind, async (client, now) => {
-      const change = changeAt(now);
-      const fields = { ...change.fields, token: key.token, leaseExecutionId: key.leaseExecutionId };
-      const [where, values] = whereOf(key, 5);
-      const changed = await changesOf(
-        client,
-        `UPDATE agboss_outbound_calls SET record = ${CHANGED_RECORD}, status = $2,
-           attempt = COALESCE($3::integer, attempt), attempt_owner = COALESCE($4::text, attempt_owner),
-           expires_at = $8::timestamptz
-         WHERE ${where} AND status = $9 AND ($10::integer IS NULL OR attempt = $10)
-           AND attempt_owner = $11 AND NOT erased`,
-        [
-          storedJsonOf(fields),
-          change.status,
-          change.attempt ?? null,
-          change.attemptOwner === undefined ? null : escapedText(change.attemptOwner),
-          ...values,
-          change.expiresAt ?? null,
-          from.status,
-          from.attempt ?? null,
-          escapedText(from.attemptOwner),
-        ],
-      );
-      return changed === 1;
-    });
+    return this.#fenced(key, kind, (client, now) => isMoved(client, key, from, changeAt(now)));
   }
 
   /**

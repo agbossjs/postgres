@@ -3,7 +3,12 @@ import { PostgresLiveLeasesError } from "../../src/index.js";
 import { migrationsIn } from "../../src/migrations/files.js";
 import { migrateWith } from "../../src/migrations/migrate.js";
 import { freshSchema, onSchema } from "../support/database.js";
-import { migrationsFolder } from "../support/migration-folders.js";
+import {
+  laterFile,
+  migrationsFolder,
+  NEWEST_VERSION,
+  versionNameOf,
+} from "../support/migration-folders.js";
 import { historyOf } from "../support/schema-dump.js";
 
 /**
@@ -13,8 +18,11 @@ import { historyOf } from "../support/schema-dump.js";
  * instance of the old version. An idle old instance holds no lease — the guard cannot see it.
  */
 
-/** A later release's migration: the package's newest is 0002, so the next one is 0003 (a test's own file). */
-const NEXT = { "0003_next_for_1104.sql": "CREATE TABLE agboss_next_for_1104 (id integer);" };
+/** The package's newest migration, as the history lists it. */
+const PACKAGE_NEWEST = versionNameOf(migrationsIn().at(-1));
+
+/** A later release's migration: the file right after the package's newest (a test's own file). */
+const NEXT = { [laterFile(1, "next_for_1104")]: "CREATE TABLE agboss_next_for_1104 (id integer);" };
 
 /** The migrations of the package with a later release's next one. */
 const withNext = (): ReturnType<typeof migrationsIn> => migrationsIn(migrationsFolder(NEXT));
@@ -62,7 +70,7 @@ describe("#1104: migrate refuses while an execution lease is live", () => {
     });
     expect((error as Error).message).toMatch(/3 live execution lease/);
     expect((error as Error).message).toMatch(/allowLiveLeases/);
-    expect((await historyOf(url)).at(-1)).toBe("2:0_1_3_steer_fence");
+    expect((await historyOf(url)).at(-1)).toBe(PACKAGE_NEWEST);
   });
 
   it("AC1: the samples are at most 5 holders, the count is all of them", async () => {
@@ -84,7 +92,7 @@ describe("#1104: migrate refuses while an execution lease is live", () => {
 
     const report = await migrateWith({ url }, withNext());
 
-    expect(report.applied.map((migration) => migration.version)).toEqual([3]);
+    expect(report.applied.map((migration) => migration.version)).toEqual([NEWEST_VERSION + 1]);
   });
 
   it("AC3: allowLiveLeases: true migrates over a live lease", async () => {
@@ -93,7 +101,7 @@ describe("#1104: migrate refuses while an execution lease is live", () => {
 
     const report = await migrateWith({ url, allowLiveLeases: true }, withNext());
 
-    expect(report.applied.map((migration) => migration.version)).toEqual([3]);
+    expect(report.applied.map((migration) => migration.version)).toEqual([NEWEST_VERSION + 1]);
   });
 
   it("AC4: nothing to apply is a no-op with live leases", async () => {
@@ -108,6 +116,8 @@ describe("#1104: migrate refuses while an execution lease is live", () => {
   it("AC5: a database with no history (the first migrate) has no leases to look at", async () => {
     const report = await migrateWith({ url: await freshSchema() }, migrationsIn());
 
-    expect(report.applied.map((migration) => migration.version)).toEqual([1, 2]);
+    expect(report.applied.map((migration) => migration.version)).toEqual(
+      migrationsIn().map((migration) => migration.version),
+    );
   });
 });

@@ -14,7 +14,7 @@ import { MIGRATION_LOCK_KEY, migrateWith } from "../../src/migrations/migrate.js
 import { checkSchema } from "../../src/migrations/schema-check.js";
 import { BlackholeProxy } from "../support/blackhole-proxy.js";
 import { createSchema, dropSchema, onSchema, serverUrl } from "../support/database.js";
-import { migrationsFolder } from "../support/migration-folders.js";
+import { laterFile, migrationsFolder, NEWEST_VERSION } from "../support/migration-folders.js";
 import { historyOf, tablesOf } from "../support/schema-dump.js";
 
 /**
@@ -44,15 +44,15 @@ function poolOf(url: string): pg.Pool {
   return pool;
 }
 
-/** A later release's migration: the package's are 0001 and 0002, so the next one is 0003. */
+/** A later release's migration: the file right after the package's newest. */
 const LATER = {
-  "0003_third_release.sql": "CREATE TABLE third_release (id integer);",
+  [laterFile(1, "third_release")]: "CREATE TABLE third_release (id integer);",
 };
 
-/** The package's two migrations and the later one. */
+/** The package's migrations and the later one: `ALL.length` of them. */
 const ALL = migrationsIn(migrationsFolder(LATER));
 
-/** The migrations up to `version` (1 to 3). */
+/** The migrations up to `version` (1 to `ALL.length`). */
 const upTo = (version: number): readonly MigrationFile[] =>
   ALL.filter((file) => file.version <= version);
 
@@ -95,7 +95,7 @@ describe("checkSchema: the versions", () => {
     }
   });
 
-  it("no history: PostgresSchemaMissingError, applied 0 of 3", async () => {
+  it("no history: PostgresSchemaMissingError, applied 0 of the later one", async () => {
     const { url } = await fresh();
 
     const error = await rejectionOf(
@@ -103,21 +103,21 @@ describe("checkSchema: the versions", () => {
     );
 
     expect(error).toBeInstanceOf(PostgresSchemaMissingError);
-    expect(error).toMatchObject({ applied: 0, expected: 3 });
+    expect(error).toMatchObject({ applied: 0, expected: ALL.length });
     expect(await tablesOf(url)).toEqual([]);
   });
 
   it("an older schema: PostgresSchemaMissingError with both versions, nothing migrated", async () => {
     const { url } = await fresh();
-    await migrateWith({ url }, upTo(2));
+    await migrateWith({ url }, upTo(NEWEST_VERSION));
 
     const error = await rejectionOf(
       checkSchema({ url, pool: poolOf(url), schemaSetup: SchemaSetup.Check, files: ALL }),
     );
 
     expect(error).toBeInstanceOf(PostgresSchemaMissingError);
-    expect(error).toMatchObject({ applied: 2, expected: 3 });
-    expect(await historyOf(url)).toHaveLength(2);
+    expect(error).toMatchObject({ applied: NEWEST_VERSION, expected: ALL.length });
+    expect(await historyOf(url)).toHaveLength(NEWEST_VERSION);
   });
 
   it("a schema one migration newer: PostgresSchemaTooNewError under either setup", async () => {
@@ -126,10 +126,10 @@ describe("checkSchema: the versions", () => {
 
     for (const schemaSetup of [SchemaSetup.Check, SchemaSetup.MigrateOnStart]) {
       const error = await rejectionOf(
-        checkSchema({ url, pool: poolOf(url), schemaSetup, files: upTo(2) }),
+        checkSchema({ url, pool: poolOf(url), schemaSetup, files: upTo(NEWEST_VERSION) }),
       );
       expect(error).toBeInstanceOf(PostgresSchemaTooNewError);
-      expect(error).toMatchObject({ applied: 3, expected: 2 });
+      expect(error).toMatchObject({ applied: ALL.length, expected: NEWEST_VERSION });
     }
   });
 
@@ -164,7 +164,7 @@ describe("checkSchema: SchemaSetup.MigrateOnStart", () => {
       allowLiveLeases: true,
     });
 
-    expect(await historyOf(target.url)).toHaveLength(3);
+    expect(await historyOf(target.url)).toHaveLength(ALL.length);
   });
 
   it("with no schema given, migrates the URL's search_path; allowLiveLeases: over a live lease", async () => {
@@ -180,7 +180,7 @@ describe("checkSchema: SchemaSetup.MigrateOnStart", () => {
       allowLiveLeases: true,
     });
 
-    expect(await historyOf(url)).toHaveLength(3);
+    expect(await historyOf(url)).toHaveLength(ALL.length);
   });
 });
 
@@ -223,7 +223,7 @@ describe("checkSchema: a connection lost during the read", () => {
 describe("checkSchema: the baseline and the lock", () => {
   it("a history whose first migration is another release's baseline is refused, whatever the versions", async () => {
     const { url } = await fresh();
-    await migrateWith({ url }, upTo(2));
+    await migrateWith({ url }, upTo(NEWEST_VERSION));
     const sql = migrationsIn()[0]?.sql ?? "";
     const renamed = migrationsIn(
       migrationsFolder({

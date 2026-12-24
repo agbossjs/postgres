@@ -32,7 +32,7 @@ describe("PostgresDriver", () => {
   });
 
   it("lists the connection and every store, with the lease store and the coordination stores named", () => {
-    expect(driver.providers).toHaveLength(16);
+    expect(driver.providers).toHaveLength(18);
     expect(driver.leaseStore?.name).toBe("PostgresExecutionLeaseRepository");
     expect(driver.coordinationStores?.map((store) => store.name)).toEqual([
       "PostgresExecutionLeaseRepository",

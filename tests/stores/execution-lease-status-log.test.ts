@@ -8,7 +8,7 @@ import {
   transitionOf,
   transitionOfRow,
 } from "../../src/stores/status-log.js";
-import { scriptedPool } from "./recorded-pool.js";
+import { isControl, scriptedPool } from "./recorded-pool.js";
 
 /**
  * The status history's rules and statements, with no database (agbossjs/agboss#1341d): which write is
@@ -142,7 +142,7 @@ describe("appendRecordStatus", () => {
 
     await appendRecordStatus(client, THREAD, { status: "running", context: undefined, at: AT });
 
-    const statements = sent.filter(({ sql }) => !/^(BEGIN|COMMIT)$/u.test(sql));
+    const statements = sent.filter(({ sql }) => !isControl(sql));
     expect(statements[0]).toEqual({
       sql: "SELECT pg_advisory_xact_lock(hashtextextended($1, 1341))",
       values: [JSON.stringify(["acme", "thread-1"])],

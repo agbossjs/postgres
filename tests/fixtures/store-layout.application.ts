@@ -21,6 +21,7 @@ export function storeLayoutOf(providers: readonly Provider[]): Class {
     version: "1.0.0",
     workflows: [TakeoverWorkflow],
     budgets: [ProcessApplicationBudget, ProcessTenantBudget, ProcessExecutionBudget],
+    retention: { runTtl: hours(24) },
     providers: [...providers],
   })
   class StoreLayoutApplication {}
@@ -54,6 +55,7 @@ export function storageLayoutOf(
     storage: StoreLayoutDatabaseStorage,
     workflows: [...workflows],
     budgets: [ProcessApplicationBudget, ProcessTenantBudget, ProcessExecutionBudget],
+    retention: { runTtl: hours(24) },
     providers: [...providers],
   })
   class StorageLayoutApplication {}

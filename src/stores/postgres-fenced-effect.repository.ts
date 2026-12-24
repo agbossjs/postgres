@@ -23,6 +23,7 @@ import { changesOf, firstRowOf } from "../connection/query.js";
 import { inPoolTransaction, inLongTransaction } from "../connection/transaction.js";
 import { PostgresConnection } from "../connection/postgres-connection.js";
 import { checkCancel } from "./cancel-fence.js";
+import { digestsOf, lockDigests } from "./business-key-digests.js";
 import { checkFence } from "./fence.js";
 import { storeNowOf } from "./store-time.js";
 import { escapedJsonOf, unescapedJson } from "./nul-escape.js";
@@ -44,7 +45,8 @@ const keysOf = (key: EffectKey) => [cancelTreeOf(key).rootExecutionId, key.owner
 /**
  * A business key's row (agbossjs/agboss#508), locked for the transaction first: its key is one for
  * every scope of the tenant, so no lease row serializes its writers — this transaction-scoped
- * advisory lock on the key's identity does (a hash collision only serializes two keys more).
+ * advisory lock on the key's identity does (a hash collision only serializes two keys more), taken
+ * on each of its digests while a secret is replaced (agbossjs/agboss#1628).
  */
 const LOCK_BUSINESS_KEY = "SELECT pg_advisory_xact_lock(hashtextextended($1, 508))";
 
@@ -57,21 +59,17 @@ export async function storedRowOf(client: PoolClient, key: EffectKey): Promise<u
        WHERE scope_key = $1 AND idempotency_key = $2 AND name = $3`,
       [key.scopeKey, key.idempotencyKey, key.name],
     );
-  await firstRowOf(client, LOCK_BUSINESS_KEY, [
-    JSON.stringify([key.tenantId, key.name, key.businessKey]),
-  ]);
-  const read = (businessKey: string) =>
-    firstRowOf(
+  await lockDigests(client, key, LOCK_BUSINESS_KEY);
+  for (const digest of digestsOf(key)) {
+    const found = await firstRowOf(
       client,
       `SELECT token, result, erased, fingerprint, origin FROM agboss_fenced_effect_business_results
        WHERE tenant_id = $1 AND name = $2 AND business_key = $3`,
-      [key.tenantId, key.name, businessKey],
+      [key.tenantId, key.name, digest],
     );
-  const found = await read(key.businessKey);
-  // after a rotation of the idempotency secret: the row of the previous digest (#1317d)
-  return found === undefined && key.previousBusinessKey !== undefined
-    ? read(key.previousBusinessKey)
-    : found;
+    if (found !== undefined) return found;
+  }
+  return undefined;
 }
 
 /** Writes `key`'s result `text` under its token at `now`, in the table of its kind. */

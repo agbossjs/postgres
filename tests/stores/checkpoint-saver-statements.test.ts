@@ -363,7 +363,7 @@ describe("PostgresCheckpointSaver reads and deletes", () => {
     await saver.deleteThread("tree-1");
 
     expect(sent.map(({ sql }) => sql)).toEqual([
-      "BEGIN",
+      "BEGIN ISOLATION LEVEL READ COMMITTED",
       DELETE_WRITES,
       DELETE_CHECKPOINTS,
       "COMMIT",

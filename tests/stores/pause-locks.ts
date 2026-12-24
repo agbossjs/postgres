@@ -55,3 +55,42 @@ export async function blockedBefore(
   })();
   return Promise.race([probe, finished]);
 }
+
+/** The backend that waits for a lock the session `holder` (its pid) holds: asked until there is one. */
+export async function waiterOf(url: string, holder: number): Promise<number> {
+  const client = new pg.Client({ connectionString: url });
+  await client.connect();
+  try {
+    for (;;) {
+      const { rows } = await client.query<{ pid: number }>(
+        "SELECT pid FROM pg_stat_activity WHERE $1 = ANY(pg_blocking_pids(pid)) LIMIT 1",
+        [holder],
+      );
+      if (rows[0] !== undefined) return rows[0].pid;
+    }
+  } finally {
+    await client.end();
+  }
+}
+
+/**
+ * Settles once `count` backends wait behind the session `holder` (its pid): for a lock it holds, or for one a backend
+ * that waits for it holds. The server is asked, no timer; no other test's wait counts.
+ */
+export async function waitersBehind(url: string, holder: number, count: number): Promise<void> {
+  const client = new pg.Client({ connectionString: url });
+  await client.connect();
+  try {
+    for (;;) {
+      const { rows } = await client.query<{ waiting: string }>(
+        `WITH next AS (SELECT pid FROM pg_stat_activity WHERE $1::integer = ANY(pg_blocking_pids(pid)))
+         SELECT count(*) AS waiting FROM pg_stat_activity
+         WHERE pg_blocking_pids(pid) && (SELECT array_agg(pid) || $1::integer FROM next)`,
+        [holder],
+      );
+      if (Number(rows[0]?.waiting) >= count) return;
+    }
+  } finally {
+    await client.end();
+  }
+}
