@@ -23,6 +23,7 @@ import {
   PostgresRootExecutionQueueRepository,
 } from "../../src/index.js";
 import { onSchema, truncateAll, type TestDatabase } from "../support/database.js";
+import { holdSnapshotSweep } from "../support/held-snapshot-sweep.js";
 import { RecordingLogger } from "../support/recording-logger.js";
 
 /**
@@ -134,6 +135,13 @@ export function postgresErasureTarget(database: TestDatabase): ErasureContractTa
           ),
           fencedEffects: new PostgresFencedEffectRepository(connection, seam.storeClock),
           outboundCalls: new PostgresOutboundCallRepository(connection, seam.storeClock),
+        },
+        // a sweep held open for the core's case of a root queued beside it (agbossjs/agboss#1628); a pin before that case ignores it
+        ...{
+          snapshotSweep: {
+            hold: (application: string, since: number) =>
+              holdSnapshotSweep(connection, database.url(), application, since),
+          },
         },
         rawRows: () => rawRowsOf(database.url()),
         close: () => connection.onDestroy(),

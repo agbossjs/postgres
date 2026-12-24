@@ -1,0 +1,117 @@
+/**
+ * agbossjs/agboss#1628 — `ensureSnapshot` beside a sweep of the snapshots, on a real server: a root is queued by an instance no sweep can
+ * see alive, so the snapshot it names is saved again after its row is committed. Whichever of the two transactions is first, the
+ * other waits for it, and the snapshot of a queued root is there when both are over.
+ */
+import { ExecutionRecordStatus, type QueuedRootExecution } from "@agboss/core";
+import { VirtualClock } from "@agboss/core/testing";
+import { describe, expect, it } from "vitest";
+import { PostgresRootExecutionQueueRepository } from "../../src/index.js";
+import { ensureSnapshot } from "../../src/stores/builds/build-registration.js";
+import { postgresBuildStore } from "../../src/stores/builds/postgres-build-store.js";
+import { TestApplicationContext } from "../support/application-context.js";
+import { onSchema, testDatabase } from "../support/database.js";
+import { heldOpen, holdSnapshotSweep } from "../support/held-snapshot-sweep.js";
+import { RecordingLogger } from "../support/recording-logger.js";
+import { connectionTo } from "../support/stores.js";
+
+const database = testDatabase();
+
+const APP = "ensure-app";
+const SINCE = new Date("2100-01-01T00:00:00.000Z").getTime();
+const SNAPSHOT = {
+  application: APP,
+  snapshotHash: "h-queued",
+  snapshotFormatVersion: 2,
+  payload: '{"build":"queued"}',
+};
+const queued = (executionId: string): QueuedRootExecution => ({
+  tenantId: "default",
+  executionId,
+  threadId: "thread-1",
+  workflow: "w",
+  start: "s",
+  status: ExecutionRecordStatus.Queued,
+  payload: "{}",
+  tenantWeight: 1,
+  queuedAt: new Date("2026-01-05T09:00:00.000Z"),
+  buildId: "b-queued",
+  snapshotHash: SNAPSHOT.snapshotHash,
+  buildSequence: 1,
+});
+
+/** The build store and the root queue of one instance, on empty tables. */
+async function instance() {
+  await onSchema(
+    database.url(),
+    "TRUNCATE agboss_root_execution_queue, agboss_builds, agboss_snapshots",
+  );
+  const connection = connectionTo(database.url());
+  const clock = new VirtualClock();
+  return {
+    connection,
+    builds: postgresBuildStore(() => connection.pool, clock),
+    queue: new PostgresRootExecutionQueueRepository(
+      connection,
+      clock,
+      new TestApplicationContext(),
+      new RecordingLogger(),
+    ),
+  };
+}
+
+describe("ensureSnapshot", () => {
+  it("saves a snapshot that is gone, once, and moves no rank", async () => {
+    const { builds } = await instance();
+    await builds.registerBuild({ ...SNAPSHOT, buildId: "b-queued", workflowConfigs: {} });
+    const ranks = await builds.listBuilds(APP);
+    expect(await builds.sweepSnapshots(APP, SINCE)).toBe(1);
+
+    await builds.ensureSnapshot(SNAPSHOT);
+    await builds.ensureSnapshot({ ...SNAPSHOT, payload: "another" });
+
+    const { application: _, ...saved } = SNAPSHOT;
+    expect(await builds.listSnapshots(APP)).toEqual([saved]);
+    expect(await builds.listBuilds(APP)).toEqual(ranks);
+  });
+
+  it("a root queued beside a sweep that has read the queues: the call waits for the sweep, then saves the snapshot it removed", async () => {
+    const { builds, queue, connection } = await instance();
+    await builds.registerBuild({ ...SNAPSHOT, buildId: "b-queued", workflowConfigs: {} });
+    const sweep = await holdSnapshotSweep(connection, database.url(), APP, SINCE);
+
+    expect(await queue.enqueue(queued("r-1"))).toMatchObject({ kind: "enqueued" });
+    const ensured = builds.ensureSnapshot(SNAPSHOT);
+    const first = await Promise.race([
+      ensured.then(() => "ensured"),
+      sweep.blocked().then(() => "waits"),
+    ]);
+    await sweep.commit();
+    await ensured;
+
+    expect(first).toBe("waits");
+    expect((await builds.listSnapshots(APP)).map((one) => one.snapshotHash)).toEqual(["h-queued"]);
+    expect(await builds.sweepSnapshots(APP, SINCE)).toBe(0);
+  });
+
+  it("a call still open: another call does not wait for it, a sweep does, and keeps the snapshot", async () => {
+    const { builds, queue, connection } = await instance();
+    await builds.registerBuild({ ...SNAPSHOT, buildId: "b-queued", workflowConfigs: {} });
+    await queue.enqueue(queued("r-1"));
+    const held = await heldOpen(connection, database.url(), (client) =>
+      ensureSnapshot(client, SNAPSHOT, new Date()),
+    );
+
+    await builds.ensureSnapshot(SNAPSHOT);
+    const swept = builds.sweepSnapshots(APP, SINCE);
+    const first = await Promise.race([
+      swept.then(() => "swept"),
+      held.blocked().then(() => "waits"),
+    ]);
+    await held.commit();
+
+    expect(first).toBe("waits");
+    expect(await swept).toBe(0);
+    expect((await builds.listSnapshots(APP)).map((one) => one.snapshotHash)).toEqual(["h-queued"]);
+  });
+});

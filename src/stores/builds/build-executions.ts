@@ -122,6 +122,16 @@ const SWEEP = `DELETE FROM agboss_snapshots WHERE application_name = $1
 const FORGET = `DELETE FROM agboss_execution_builds b USING unnest($1::text[], $2::text[]) AS t(tenant_id, root_execution_id)
   WHERE b.tenant_id = t.tenant_id AND b.root_execution_id = t.root_execution_id`;
 
+/** The sweep, in the caller's transaction: the application's lock first, the reads after it, both held to the commit. */
+export async function sweptSnapshots(
+  client: Queryable,
+  application: string,
+  since: number,
+): Promise<number> {
+  await lockedOn(client, application);
+  return changesOf(client, SWEEP, [application, since]);
+}
+
 /** The stamps, the resting reads, the sweep and the forgetting of ended trees. */
 export const executionsOf = (
   pool: () => pg.Pool,
@@ -148,8 +158,5 @@ export const executionsOf = (
           trees.map((tree) => tree.rootExecutionId),
         ]),
   sweepSnapshots: (application, since) =>
-    inPoolTransaction(pool(), async (client) => {
-      await lockedOn(client, application);
-      return changesOf(client, SWEEP, [application, since]);
-    }),
+    inPoolTransaction(pool(), (client) => sweptSnapshots(client, application, since)),
 });
