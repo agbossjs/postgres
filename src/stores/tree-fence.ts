@@ -61,11 +61,35 @@ export async function inheritFence(client: PoolClient, tree: Tree, token: number
   );
 }
 
+const ErasedRow = z.object({ is_erased: z.boolean() });
+
+const SEED_ABSENT = `${SEED} RETURNING 1 AS seeded`;
+
+const HELD = `SELECT erased_at IS NOT NULL AS is_erased FROM agboss_tree_fences
+  WHERE tenant_id = $1 AND root_execution_id = $2 ${SHARE_LOCK}`;
+
+const UNSEED = "DELETE FROM agboss_tree_fences WHERE tenant_id = $1 AND root_execution_id = $2";
+
+/**
+ * Whether the tree was erased, its key held to the end of the caller's transaction whether it has a fence row or not — for a
+ * write that is no claim (a queued root, agbossjs/agboss#1614). A locking read of a row that is not there locks nothing, so
+ * the row is seeded first: a `markErased` seeds it too, and of two inserts of one key the second waits for the first's
+ * commit. A row this call seeded is deleted again (the key stays held: the insert is this transaction's), so none is left
+ * naming a tree that never ran; a row that was there is share-locked and read.
+ */
+export async function heldErased(client: PoolClient, tree: Tree): Promise<boolean> {
+  const key = [tree.tenantId, tree.rootExecutionId];
+  if ((await firstRowOf(client, SEED_ABSENT, key)) !== undefined) {
+    await changesOf(client, UNSEED, key);
+    return false;
+  }
+  const row = await firstRowOf(client, HELD, key);
+  return row !== undefined && ErasedRow.parse(row).is_erased;
+}
+
 /** Whether the row says erased, the row locked for the write that follows (`WRITE_LOCK`): no row is no erasure. */
 const ERASED_LOCK = `SELECT erased_at IS NOT NULL AS is_erased FROM agboss_tree_fences
   WHERE tenant_id = $1 AND root_execution_id = $2 ${WRITE_LOCK}`;
-
-const ErasedRow = z.object({ is_erased: z.boolean() });
 
 /**
  * The tombstone of an erased tree (agbossjs/agboss#1604, #1471 decision 25): `writer`'s write of the tree's marks is refused

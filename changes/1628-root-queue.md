@@ -11,3 +11,4 @@ the net, never the answer), a withdrawal and a claim of one root never both win,
 every statement that queues a root notifies. An erasure deletes a root with no business key and tombstones a keyed one. The
 store answers `holdsDataOf` from its data map. Migration 0004 is a new table and indexes (online-safe). It is part of
 `POSTGRES_STORES`, so `PostgresDriver` provides it.
+The snapshot sweep keeps the snapshot a queued or running root names.

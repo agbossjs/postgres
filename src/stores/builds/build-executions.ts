@@ -106,7 +106,7 @@ const COUNTS = `SELECT b.latest_snapshot_hash AS snapshot_hash, r.status AS stat
 
 /**
  * The snapshots nothing names: no instance alive since `$2`, no resting (`paused`, `running`) execution's latest
- * build, no queued or running child.
+ * build, no queued or running child or root (a build proves itself fit for a waiting root by that snapshot).
  */
 const SWEEP = `DELETE FROM agboss_snapshots WHERE application_name = $1
   AND snapshot_hash NOT IN (SELECT snapshot_hash FROM agboss_build_instances WHERE application_name = $1 AND beat_at >= $2::bigint)
@@ -114,7 +114,9 @@ const SWEEP = `DELETE FROM agboss_snapshots WHERE application_name = $1
     ON r.tenant_id = b.tenant_id AND r.run_id = b.root_execution_id
     WHERE b.application_name = $1 AND r.status IN ('paused', 'running'))
   AND snapshot_hash NOT IN (SELECT q.snapshot_hash FROM agboss_child_execution_queue q
-    WHERE q.snapshot_hash IS NOT NULL AND q.status IN ('queued', 'running'))`;
+    WHERE q.snapshot_hash IS NOT NULL AND q.status IN ('queued', 'running'))
+  AND snapshot_hash NOT IN (SELECT w.snapshot_hash FROM agboss_root_execution_queue w
+    WHERE w.snapshot_hash IS NOT NULL AND w.status IN ('queued', 'running'))`;
 
 /** The identity of ended trees, removed with them (agbossjs/agboss#1661): the rows of the named `(tenant, root)` pairs. */
 const FORGET = `DELETE FROM agboss_execution_builds b USING unnest($1::text[], $2::text[]) AS t(tenant_id, root_execution_id)

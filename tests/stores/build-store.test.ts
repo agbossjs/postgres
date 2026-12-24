@@ -86,6 +86,27 @@ describe("the build store", () => {
       "hash-live",
     ]);
   });
+
+  it("the sweep keeps the snapshot a queued or a running root names, until the root ended", async () => {
+    const builds = recordsOn(database.url()).builds;
+    for (const id of ["waits", "works", "ended"])
+      await builds.registerBuild(registration("rooted", id));
+    await onSchema(
+      database.url(),
+      `INSERT INTO agboss_root_execution_queue
+         (tenant_id, execution_id, thread_id, workflow, start_name, status, tenant_weight, queued_at, snapshot_hash) VALUES
+         ('rooted', 'r-1', 't', 'w', 's', 'queued', 1, now(), 'hash-waits'),
+         ('rooted', 'r-2', 't', 'w', 's', 'running', 1, now(), 'hash-works'),
+         ('rooted', 'r-3', 't', 'w', 's', 'answered', 1, now(), 'hash-ended'),
+         ('rooted', 'r-4', 't', 'w', 's', 'queued', 1, now(), NULL)`,
+    );
+
+    expect(await builds.sweepSnapshots("rooted", 500)).toBe(1);
+    expect((await builds.listSnapshots("rooted")).map((one) => one.snapshotHash).sort()).toEqual([
+      "hash-waits",
+      "hash-works",
+    ]);
+  });
 });
 
 describe("the build store, what it reads and refuses", () => {
