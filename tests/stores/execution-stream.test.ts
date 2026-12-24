@@ -149,6 +149,8 @@ describe("the sweep", () => {
       `INSERT INTO agboss_execution_stream_heads (tenant_id, root_execution_id, thread_id, first_seq, last_seq, is_terminal, updated_at, expires_at)
        VALUES ('sweep', 'ended-last', 't', 1, 1, true, now(), timestamptz '2026-02-01')`,
     );
+    // the sweep also finishes what an erasure left (`erase-late.ts`) and counts it: root-erased, of the case above
+    expect(await streamOf().deleteExpired(new Date(0), () => Promise.resolve(false))).toBe(1);
     const asked: string[] = [];
 
     const removed = await streamOf().deleteExpired(new Date("2026-03-01T00:00:00Z"), (found) => {
@@ -167,6 +169,8 @@ describe("the sweep", () => {
   });
 
   it("a stream that moved its time on after the look is kept: the removal checks the time again under the head's lock", async () => {
+    // the live expired streams the case above kept are of no concern here
+    await sql("DELETE FROM agboss_execution_stream_heads WHERE tenant_id = 'sweep'");
     const stream = streamOf();
     await stream.appendBatch(tree("root-moved"), [event("root-moved", "x")], {
       ...OPTIONS,

@@ -14,6 +14,7 @@ import { checkCancel, markCancel } from "../../src/stores/cancel-fence.js";
 import { markPause, markStop, pauseMarksOf } from "../../src/stores/lease-marks.js";
 import { TestApplicationContext } from "../support/application-context.js";
 import {
+  isControl,
   scriptedConnection,
   scriptedPool,
   squeezed,
@@ -75,7 +76,7 @@ describe("markStop", () => {
   it("seeds the row, locks it FOR UPDATE for the read, then writes the stop and its history row", async () => {
     const sent = await stopWith(undefined, InterruptMode.AfterStep);
 
-    const statements = sent.filter(({ sql }) => !/^(BEGIN|COMMIT)$/u.test(sql));
+    const statements = sent.filter(({ sql }) => !isControl(sql));
     expect(statements[0]?.sql).toContain("INSERT INTO agboss_tree_fences");
     expect(statements[0]?.values).toEqual(["acme", "run-1"]);
     expect(squeezed(statements[1]?.sql ?? "")).toMatch(
@@ -207,7 +208,7 @@ describe("markCancel", () => {
   it("seeds, then refuses an erased tree on the row's lock (#1604), then reads whether the cancel is marked FOR UPDATE, then marks", async () => {
     const sent = await cancelWith(false, TRANSITION);
 
-    const statements = sent.filter(({ sql }) => !/^(BEGIN|COMMIT)$/u.test(sql));
+    const statements = sent.filter(({ sql }) => !isControl(sql));
     expect(statements[0]?.sql).toContain("INSERT INTO agboss_tree_fences");
     expect(statements[0]?.values).toEqual(["acme", "run-1"]);
     expect(squeezed(statements[1]?.sql ?? "")).toBe(
@@ -336,7 +337,7 @@ describe("checkCancel's stop and cancel fences", () => {
   it("reads the root's row by tenant and root, locked FOR SHARE, after seeding it", async () => {
     const { sent } = await checkedWith({ is_cancelled: false, stop_mode: null });
 
-    const statements = sent.filter(({ sql }) => !/^(BEGIN|COMMIT)$/u.test(sql));
+    const statements = sent.filter(({ sql }) => !isControl(sql));
     expect(statements[0]?.sql).toContain("INSERT INTO agboss_tree_fences");
     expect(statements[1]?.values).toEqual(["acme", "run-1"]);
     expect(statements[1]?.sql).toContain("FROM agboss_tree_fences");

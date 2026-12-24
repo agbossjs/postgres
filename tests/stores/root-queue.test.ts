@@ -15,7 +15,7 @@ import { TestApplicationContext } from "../support/application-context.js";
 import { RecordingLogger } from "../support/recording-logger.js";
 import { onSchema, testDatabase } from "../support/database.js";
 import { connectionTo, connectionsScopedTo } from "../support/stores.js";
-import { blockedBefore, openTransaction, pidOf } from "./pause-locks.js";
+import { blockedBefore, openTransaction, pidOf, waiterOf } from "./pause-locks.js";
 import { queuedRoot } from "./root-queue-rows.js";
 
 /**
@@ -97,23 +97,31 @@ describe("the business key and the id of a queued root", () => {
     expect(rows).toHaveLength(1);
   });
 
-  it("one key queued under the previous secret's digest and the current one at once is still one root", async () => {
-    const [byOld, byNew] = await connectionsScopedTo(() =>
-      Promise.all([
-        queueOf("instance-old").enqueue(
-          queuedRoot("r-old", { idempotencyKeyDigest: "old-digest", fingerprint: "print-r" }),
-        ),
-        queueOf("instance-new").enqueue(
-          queuedRoot("r-new", {
-            idempotencyKeyDigest: "new-digest",
-            previousKeyDigest: "old-digest",
-            fingerprint: "print-r",
-          }),
-        ),
-      ]),
-    );
+  it("a rotation: an instance on the current secret waits for one still queueing the key under the previous secret, and replays its root", async () => {
+    const writes = await openTransaction(database.url());
+    try {
+      // reads go on, an insert waits: the first enqueue holds its key's lock and stops before its row is written
+      await writes.query("LOCK TABLE agboss_root_execution_queue IN SHARE MODE");
+      const byOld = queueOf("instance-old").enqueue(
+        queuedRoot("r-old", { idempotencyKeyDigest: "old-digest", fingerprint: "print-r" }),
+      );
+      const writer = await waiterOf(database.url(), await pidOf(writes));
+      const byNew = queueOf("instance-new").enqueue(
+        queuedRoot("r-new", {
+          idempotencyKeyDigest: "new-digest",
+          previousKeyDigest: "old-digest",
+          fingerprint: "print-r",
+        }),
+      );
 
-    expect([byOld.kind, byNew.kind].sort()).toEqual(["enqueued", "replayed"]);
+      expect(await blockedBefore(database.url(), writer, byNew)).toBe(true);
+      await writes.query("COMMIT");
+
+      expect((await byOld).kind).toBe("enqueued");
+      expect(await byNew).toMatchObject({ kind: "replayed", row: { executionId: "r-old" } });
+    } finally {
+      await writes.end();
+    }
   });
 
   it("one id queued twice at once is one row: the second is a replay of the first", async () => {
@@ -175,17 +183,6 @@ const leasesOn = () =>
     new TestApplicationContext("instance-eraser"),
   );
 
-/** The backend that waits for a lock the session `holder` holds. */
-async function waiterOf(holder: number): Promise<number> {
-  for (;;) {
-    const [row] = await sql(
-      "SELECT pid FROM pg_stat_activity WHERE $1 = ANY(pg_blocking_pids(pid)) LIMIT 1",
-      [holder],
-    );
-    if (row !== undefined) return Number(row.pid);
-  }
-}
-
 describe("an enqueue racing the erasure of its tree, which has no fence row yet", () => {
   it("an erasure waits for an enqueue stopped between its check and its insert, then erases the root", async () => {
     const queue = queueOf("instance-1");
@@ -203,7 +200,7 @@ describe("an enqueue racing the erasure of its tree, which has no fence row yet"
           fingerprint: "print-1",
         }),
       );
-      const writer = await waiterOf(await pidOf(stopped));
+      const writer = await waiterOf(database.url(), await pidOf(stopped));
       const marked = leasesOn().markErased(tree);
 
       expect(await blockedBefore(database.url(), writer, marked)).toBe(true);
@@ -298,9 +295,10 @@ describe("holdsDataOf", () => {
     expect(
       await queue.holdsDataOf({ ...tree, rootExecutionId: "r-none", threadId: "thread-held" }),
     ).toBe(true);
+    // the queue keeps a root under its own id only: another execution of a tree names no row of it
     expect(
       await queue.holdsDataOf({ ...tree, rootExecutionId: "r-none", executionIds: ["r-held"] }),
-    ).toBe(true);
+    ).toBe(false);
     await queue.withdrawQueuedByExecutionId("probe", "r-held");
     expect(await queue.holdsDataOf(tree)).toBe(false);
   });
