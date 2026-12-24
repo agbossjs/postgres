@@ -169,6 +169,7 @@ import type { SteerClaim } from '@agboss/core';
 import type { SteerRecorded } from '@agboss/core';
 import type { SteerRecording } from '@agboss/core';
 import type { StopMark } from '@agboss/core';
+import type { StorageSchemaReport } from '@agboss/core/stores';
 import { StoreClock } from '@agboss/core';
 import { StoreDescriptor } from '@agboss/core';
 import { StoreDescriptor as StoreDescriptor_2 } from '@agboss/core/stores';
@@ -216,6 +217,17 @@ export const DEFAULT_SCHEMA = "public";
 export const DEFAULT_WATCH_LIVENESS_SECONDS = 10;
 
 // @public
+export const inspectedPostgresSchema: (options: InspectPostgresOptions) => Promise<StorageSchemaReport>;
+
+// @public
+export interface InspectPostgresOptions {
+    // (undocumented)
+    readonly schema?: string | undefined;
+    // (undocumented)
+    readonly url: string;
+}
+
+// @public
 export const LONG_COMMAND_TIMEOUT = 300000;
 
 // @public
@@ -224,6 +236,7 @@ export function migratePostgres(options: MigratePostgresOptions): Promise<Migrat
 // @public
 export interface MigratePostgresOptions {
     readonly allowLiveLeases?: boolean;
+    readonly onlineOnly?: boolean;
     readonly schema?: string;
     readonly signal?: AbortSignal;
     readonly url: string;
@@ -985,6 +998,26 @@ export abstract class PostgresSteerLeases extends PostgresErasureLeases {
 }
 
 // @public
+export class PostgresStopRequiredError extends AGBossError {
+    constructor(options: PostgresStopRequiredErrorOptions);
+    // (undocumented)
+    static readonly code: "postgres.stop-required";
+    // (undocumented)
+    readonly code: typeof PostgresStopRequiredError.code;
+    // (undocumented)
+    name: string;
+    // (undocumented)
+    readonly steps: readonly string[];
+}
+
+// @public
+export interface PostgresStopRequiredErrorOptions {
+    // (undocumented)
+    readonly cause?: unknown;
+    readonly steps: readonly string[];
+}
+
+// @public
 export interface ProbedTree {
     // (undocumented)
     readonly executionIds: readonly string[];
@@ -1036,6 +1069,11 @@ export interface SchemaVersions {
 // src/errors.ts - (ae-undocumented) Missing documentation for "name".
 // src/errors.ts - (ae-undocumented) Missing documentation for "count".
 // src/errors.ts - (ae-undocumented) Missing documentation for "holders".
+// src/errors.ts - (ae-undocumented) Missing documentation for "cause".
+// src/errors.ts - (ae-undocumented) Missing documentation for "code".
+// src/errors.ts - (ae-undocumented) Missing documentation for "code".
+// src/errors.ts - (ae-undocumented) Missing documentation for "name".
+// src/errors.ts - (ae-undocumented) Missing documentation for "steps".
 // src/errors.ts - (ae-undocumented) Missing documentation for "message".
 // src/errors.ts - (ae-undocumented) Missing documentation for "cause".
 // src/errors.ts - (ae-undocumented) Missing documentation for "code".
@@ -1045,6 +1083,8 @@ export interface SchemaVersions {
 // src/errors.ts - (ae-undocumented) Missing documentation for "code".
 // src/errors.ts - (ae-undocumented) Missing documentation for "code".
 // src/errors.ts - (ae-undocumented) Missing documentation for "name".
+// src/migrations/inspect.ts - (ae-undocumented) Missing documentation for "url".
+// src/migrations/inspect.ts - (ae-undocumented) Missing documentation for "schema".
 // src/migrations/migrate.ts - (ae-undocumented) Missing documentation for "version".
 // src/migrations/migrate.ts - (ae-undocumented) Missing documentation for "name".
 // src/stores/erasure/holds-data.ts - (ae-undocumented) Missing documentation for "tenantId".

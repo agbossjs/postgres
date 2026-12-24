@@ -60,6 +60,7 @@ export class DeskDatabase {}
 ```
 
 - **Migrating:** `agboss migrate db` migrates the schema of the application's driver. It refuses with `StoreError.LiveLeases` while a lease is live, unless the command says `--allow-live-leases`.
+- **Reading the schema (agbossjs/agboss#1624):** `agboss db status` and `agboss db check` read the schema without changing it: which migrations are applied and pending, whether each pending step is `online-safe` (the previous version keeps running while it is applied) or `stop-required`, and the execution leases and instances that are live. A migration file says which it is in its leading comment lines (`-- agboss:safety online-safe`, `-- agboss:min-reader <schema version>`); a file with none is `stop-required`. `--online-only` refuses a pending `stop-required` step before any is applied; `--dry-run` lists what would be applied. An online-safe step never waits for a live lease.
 - **Clusters:** a `@ClusterStorage` of another backend (Redis) takes the coordination stores' place; the lease store stays the application's durable one.
 - **Bundles:** `POSTGRES_STORES` is every store the driver brings. `POSTGRES_DURABLE_STORES` is the same without the leases, the child queue, the rate limits and the two stores that check the lease in their own transaction (fenced effects, outbound calls) — for a driver of your own over the same classes (`defineStorageDriver`).
 - **Inspecting:** `agboss describe` names each store the storage provides.

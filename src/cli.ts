@@ -34,8 +34,9 @@ export const USAGE = `usage: agboss-postgres migrate [--schema <name>] [--url <p
   (DATABASE_URL is still read when POSTGRES_URL is unset, for this release only); --url puts the
   URL, its password included, in the process list and the shell history — prefer the variable.
   A schema upgrade is: stop every instance of the old version, migrate, start the new version
-  (ADR-0034). When migrations are pending and an execution lease is live, the run refuses and
-  applies nothing (postgres.live-leases); --allow-live-leases migrates anyway. An idle old
+  (ADR-0034). When a pending migration stops the readers (one not annotated online-safe, ADR-0044) and
+  an execution lease is live, the run refuses and applies nothing (postgres.live-leases);
+  --allow-live-leases migrates anyway. An online-safe step never waits for a lease. An idle old
   instance holds no lease: the check does not see it.
   With --rag --dimensions <n> [--table <name>] [--text-search-config <name>] it makes the opt-in schema of
   @agboss/postgres/rag instead (the vector extension and the chunk table, agbossjs/postgres#153).

@@ -2,6 +2,8 @@ import { createHash } from "node:crypto";
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
+import type { MigrationSafety } from "@agboss/core/stores";
+import { annotationOf } from "./annotation.js";
 
 /** One migration this package ships: `migrations/NNNN_<name>.sql`. */
 export interface MigrationFile {
@@ -13,6 +15,10 @@ export interface MigrationFile {
   readonly sql: string;
   /** The SHA-256 of its statements (line ends normalized): an applied file may not change. */
   readonly checksum: string;
+  /** Whether the previous build (N-1) goes on reading and writing while it is applied (ADR-0044); unannotated: `StopRequired`. */
+  readonly safety: MigrationSafety;
+  /** The least schema version an N-1 reader build must expect to coexist while it is applied. */
+  readonly minReaderVersion: number;
 }
 
 /** The package's `migrations/` folder: next to `dist/` and `src/`, so both find it. */
@@ -29,12 +35,9 @@ function migrationOf(folder: string, file: string): MigrationFile | undefined {
   if (!FILE_NAME.test(file)) return undefined;
   const sql = readFileSync(join(folder, file), "utf8");
   // `NNNN_<name>.sql`: four digits, the underscore, the name, the extension
-  return {
-    version: Number(file.slice(0, 4)),
-    name: file.slice(5, -".sql".length),
-    sql,
-    checksum: checksumOf(sql),
-  };
+  const version = Number(file.slice(0, 4));
+  const name = file.slice(5, -".sql".length);
+  return { version, name, sql, checksum: checksumOf(sql), ...annotationOf({ version, name, sql }) };
 }
 
 /**

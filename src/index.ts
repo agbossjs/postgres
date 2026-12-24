@@ -36,6 +36,7 @@ export {
   type MigratePostgresOptions,
   type MigrationReport,
 } from "./migrations/migrate.js";
+export { inspectedPostgresSchema, type InspectPostgresOptions } from "./migrations/inspect.js";
 export {
   PostgresLedgerMarkMissingError,
   PostgresLiveLeasesError,
@@ -44,10 +45,12 @@ export {
   PostgresSchemaMissingError,
   PostgresSchemaTooNewError,
   PostgresSettingsError,
+  PostgresStopRequiredError,
   type ChangedMigration,
   type PostgresLedgerMarkMissingErrorOptions,
   type PostgresLiveLeasesErrorOptions,
   type PostgresSettingsErrorOptions,
+  type PostgresStopRequiredErrorOptions,
   type SchemaVersions,
 } from "./errors.js";
 export { PostgresExecutionRecordRepository } from "./stores/postgres-execution-record.repository.js";
