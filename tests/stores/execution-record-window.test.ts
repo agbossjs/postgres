@@ -101,4 +101,22 @@ describe("pruneThreadTurns", () => {
       [3, ThreadStatus.Finished],
     ]);
   });
+
+  it("#1628: positions that cross a power of ten are compared as numbers: only what is past the window goes", async () => {
+    const records = recordsOn(database.url());
+    const threadId = await records.createThread({ workflow: "desk-workflow", tenantId: "default" });
+    // every position of this file's earlier records is far below: these eleven take 995 to 1005
+    await onSchema(
+      database.url(),
+      "SELECT setval(pg_get_serial_sequence('agboss_execution_records', 'seq'), 994)",
+    );
+    const runs = Array.from({ length: 11 }, (_, at) => `run-at-${String(995 + at)}`);
+    for (const runId of runs) await records.append(recordOf(threadId, Answered, { runId }));
+
+    expect(await records.pruneThreadTurns("default", threadId, 10)).toBe(1);
+
+    expect((await records.lastTurns("default", threadId, 20)).map((turn) => turn.runId)).toEqual(
+      runs.slice(1),
+    );
+  });
 });

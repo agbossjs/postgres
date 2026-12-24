@@ -11,7 +11,8 @@ import { lockedRun } from "./record-run-lock.js";
  * idle (a symbol's, one bar a minute) is never reached by the idle sweep, so its ended records are pruned where they are
  * written. What hangs on a pruned record goes with it (#1689): the pause answers of its run, and the thread's status
  * history from before the oldest record kept — but the transition into the state the thread was in then. A record's
- * position is its `seq`.
+ * position is its `seq`, a number: an `ORDER BY` names it by its table, since a bare `seq` is the select's text of the same
+ * name, whose order is 1, 10, 9.
  */
 
 /** The statuses of a record that ended: only these are ever removed; a `running`, `paused` or `queued` one is left. */
@@ -31,7 +32,7 @@ async function olderThanNewest(
   const row = await firstRowOf(
     pool,
     `SELECT seq::text AS seq FROM agboss_execution_records WHERE tenant_id = $1 AND thread_id = $2
-     ORDER BY seq DESC LIMIT 1 OFFSET $3`,
+     ORDER BY agboss_execution_records.seq DESC LIMIT 1 OFFSET $3`,
     [thread.tenantId, thread.threadId, keepLatest],
   );
   return row === undefined ? 0n : BigInt(PositionRow.parse(row).seq);
@@ -67,7 +68,8 @@ async function dueOf(
   const rows = await rowsOf(
     pool,
     `SELECT seq::text AS seq, run_id FROM agboss_execution_records
-     WHERE tenant_id = $1 AND thread_id = $2 AND seq <= $3::bigint AND status = ANY($4::text[]) ORDER BY seq`,
+     WHERE tenant_id = $1 AND thread_id = $2 AND seq <= $3::bigint AND status = ANY($4::text[])
+     ORDER BY agboss_execution_records.seq`,
     [thread.tenantId, thread.threadId, limit.toString(), ENDED_STATUSES],
   );
   return rows.map((row) => {
