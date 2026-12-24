@@ -43,7 +43,7 @@ describe("agbossjs/agboss#978 AC1: the suite's peak of connections is counted an
 
     const peak = await sampler.stop();
 
-    expect(peak).toBeGreaterThanOrEqual(8);
+    expect(peak).toBe(8); // the seven and the sampler, nobody else has this database
     expect(peak).toBe(sampler.peak());
   });
 
