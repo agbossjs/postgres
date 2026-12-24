@@ -1,9 +1,9 @@
--- agboss:safety online-safe
--- agboss:min-reader 2
+-- agboss:safety stop-required
+-- agboss:min-reader 5
 -- The execution streams (agbossjs/agboss#1613): a head per tree (the ring buffer's first and last sequence, whether the tree
 -- ended, when its stream may go) and its events, the event as JSON text beside the columns it is read and erased by. Two new
--- tables and their indexes: a 0.1.3 instance never reads or writes them, so the step is online-safe. Every statement is
--- IF NOT EXISTS.
+-- tables and their indexes: a 0.1.3 instance does not know them, its erasure does not reach them and reports that it is
+-- done, so the instances are stopped. Every statement is IF NOT EXISTS.
 CREATE TABLE IF NOT EXISTS agboss_execution_stream_heads (
     tenant_id text NOT NULL COLLATE "C",
     root_execution_id text NOT NULL COLLATE "C",

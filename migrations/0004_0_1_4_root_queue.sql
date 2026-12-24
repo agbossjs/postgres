@@ -1,8 +1,9 @@
--- agboss:safety online-safe
--- agboss:min-reader 2
+-- agboss:safety stop-required
+-- agboss:min-reader 4
 -- The durable queue of root executions (agbossjs/agboss#1614, ADR-0045): every root `app.enqueue` accepted — claimed by one
 -- worker, kept `Cancelled` with no payload when withdrawn under a business key, tombstoned by an erasure. A new table and
--- its indexes: a 0.1.3 instance never reads or writes it, so the step is online-safe. Every statement is IF NOT EXISTS.
+-- its indexes. A 0.1.3 instance beside it would not be correct — its erasure does not reach the table and reports that it is
+-- done, its snapshot sweep does not see the queued roots — so the instances are stopped. Every statement is IF NOT EXISTS.
 CREATE TABLE IF NOT EXISTS agboss_root_execution_queue (
     tenant_id text NOT NULL COLLATE "C",
     execution_id text NOT NULL COLLATE "C",
