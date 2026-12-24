@@ -155,7 +155,8 @@ storeConformance({
     // agbossjs/agboss#1613: the execution stream, polled by its readers (no watchTree)
     executionStream: postgresStore(
       database,
-      (connection) => new PostgresExecutionStreamRepository(connection),
+      (connection, seam) =>
+        new PostgresExecutionStreamRepository(connection, seam.clock, new RecordingLogger()),
     ),
     executionTree: postgresStore(
       database,

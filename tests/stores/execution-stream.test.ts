@@ -1,7 +1,9 @@
 import { ExecutionError, type SequencedExecutionEvent } from "@agboss/core";
+import { VirtualClock } from "@agboss/core/testing";
 import { describe, expect, it } from "vitest";
 import { PostgresExecutionStreamRepository } from "../../src/index.js";
 import { onSchema, testDatabase } from "../support/database.js";
+import { RecordingLogger } from "../support/recording-logger.js";
 import { connectionTo, connectionsScopedTo } from "../support/stores.js";
 
 /**
@@ -12,7 +14,11 @@ import { connectionTo, connectionsScopedTo } from "../support/stores.js";
 const database = testDatabase();
 
 const streamOf = (): PostgresExecutionStreamRepository =>
-  new PostgresExecutionStreamRepository(connectionTo(database.url(), 3));
+  new PostgresExecutionStreamRepository(
+    connectionTo(database.url(), 3),
+    new VirtualClock(),
+    new RecordingLogger(),
+  );
 
 const sql = async (text: string, values: unknown[] = []): Promise<Record<string, unknown>[]> =>
   (await onSchema(database.url(), text, values)).rows as Record<string, unknown>[];

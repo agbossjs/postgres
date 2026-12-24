@@ -118,6 +118,20 @@ async function deletedAnyway(
   if (gone > 0) erased[name] = gone;
 }
 
+/** One collection's action on the rows `where` selects, whatever the scope they were left by (`erase-late.ts`): how many went or changed. */
+export async function erasedRows(
+  database: Queryable,
+  map: DataMap,
+  name: string,
+  where: { readonly sql: string; readonly values: readonly unknown[] },
+): Promise<number> {
+  const collection = map.collections[name];
+  if (collection === undefined) return 0;
+  const erased: Record<string, number> = {};
+  await deletedAnyway(database, name, [where], erased);
+  return (erased[name] ?? 0) + (await applied(database, { name, collection }, where));
+}
+
 /** Executes the map's actions for the scope in the caller's transaction. */
 export async function erasedByMap(
   database: Queryable,

@@ -127,7 +127,11 @@ export function postgresErasureTarget(database: TestDatabase): ErasureContractTa
             seam.application,
             new RecordingLogger(),
           ),
-          executionStreams: new PostgresExecutionStreamRepository(connection),
+          executionStreams: new PostgresExecutionStreamRepository(
+            connection,
+            seam.clock,
+            new RecordingLogger(),
+          ),
           rootQueue: new PostgresRootExecutionQueueRepository(
             connection,
             seam.clock,
