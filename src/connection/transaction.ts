@@ -4,17 +4,22 @@ import { LONG_COMMAND_TIMEOUT } from "./settings.js";
 import { TimedClient } from "./timed-client.js";
 
 /**
- * Transactions of the PostgreSQL stores: `BEGIN` (`READ COMMITTED`, PostgreSQL's default) → the
- * work → `COMMIT`, rolled back when the work throws. A failed rollback (the connection lost) ends
+ * Transactions of the PostgreSQL stores: `BEGIN` at `READ COMMITTED` → the work → `COMMIT`, rolled back when the work throws. A failed rollback (the connection lost) ends
  * that connection instead of returning it to the pool; the work's own error is what rejects.
  */
+
+/**
+ * The level is named, never the server's default: a role or a database may set `repeatable read`, and then a transaction that
+ * waits for a lock reads what was there before the wait. Every read after a lock needs the rows of that moment.
+ */
+const BEGIN = "BEGIN ISOLATION LEVEL READ COMMITTED";
 
 /** `work` in one transaction on `client` (a migration's session). */
 export async function inTransaction<TResult>(
   client: pg.ClientBase,
   work: () => Promise<TResult>,
 ): Promise<TResult> {
-  await client.query("BEGIN");
+  await client.query(BEGIN);
   try {
     const result = await work();
     await client.query("COMMIT");
@@ -40,7 +45,7 @@ export async function inPoolTransaction<TResult>(
   const onLost = (): undefined => undefined;
   client.on("error", onLost);
   try {
-    await client.query("BEGIN");
+    await client.query(BEGIN);
     const result = await work(client);
     await client.query("COMMIT");
     return result;

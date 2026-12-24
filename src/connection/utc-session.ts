@@ -2,7 +2,7 @@ import type pg from "pg";
 import { quotedIdentifier } from "./settings.js";
 
 /**
- * The session every connection of the package is in (agbossjs/agboss#1307): UTC, and — when a schema
+ * The session every connection of the package is in (agbossjs/agboss#1307): UTC, `READ COMMITTED`, and — when a schema
  * is configured — that schema's `search_path`. Both are statements sent on the connection, not
  * startup `options`: a URL that carries `options` of its own (Neon's `endpoint=…`, a
  * `statement_timeout`) overrides the config's, which would silently run the stores in the URL's
@@ -13,9 +13,17 @@ import { quotedIdentifier } from "./settings.js";
  */
 export const SET_UTC = "SET TIME ZONE 'UTC'";
 
-/** The statements that put a session in UTC and in `schema` (checked; none when there is none). */
+/**
+ * The level of the statements a session sends outside a transaction (a claim with `SKIP LOCKED` is one): at a stricter default of
+ * the role or the database such a statement fails (40001) where it should read the row again. `inPoolTransaction` names its own.
+ */
+export const SET_READ_COMMITTED = "SET default_transaction_isolation TO 'read committed'";
+
+/** The statements that put a session in UTC, at `READ COMMITTED` and in `schema` (checked; none when there is none). */
 export const sessionStatementsOf = (schema: string | undefined): readonly string[] =>
-  schema === undefined ? [SET_UTC] : [SET_UTC, `SET search_path TO ${quotedIdentifier(schema)}`];
+  [SET_UTC, SET_READ_COMMITTED].concat(
+    schema === undefined ? [] : [`SET search_path TO ${quotedIdentifier(schema)}`],
+  );
 
 /** `client`, in the session `sessionStatementsOf(schema)` names; a statement that fails rejects. */
 export async function inSession(client: pg.ClientBase, schema: string | undefined): Promise<void> {
