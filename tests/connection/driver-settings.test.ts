@@ -108,7 +108,7 @@ describe("settingsOfResolved", () => {
     ],
     ["a pool of none", { kind: "postgres", url: revealing(URL), poolSize: 0 }],
   ])("%s is a PostgresSettingsError", (_name, settings) => {
-    expect(() => settingsOfResolved(settings as ResolvedSettings)).toThrow(PostgresSettingsError);
+    expect(() => settingsOfResolved(settings)).toThrow(PostgresSettingsError);
   });
 
   it("an error never names the URL", () => {
