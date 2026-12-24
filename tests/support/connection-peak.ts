@@ -30,7 +30,8 @@ export async function sampleConnections(url: string): Promise<ConnectionPeak> {
   let peak = 0;
   const count = async (): Promise<void> => {
     const { rows } = await client.query<{ count: string }>(
-      "SELECT count(*) AS count FROM pg_stat_activity WHERE datname = current_database()",
+      // clients only: the server's own workers (autovacuum) take no place of `max_connections`
+      "SELECT count(*) AS count FROM pg_stat_activity WHERE datname = current_database() AND backend_type = 'client backend'",
     );
     peak = Math.max(peak, Number(rows[0]?.count ?? 0));
   };
