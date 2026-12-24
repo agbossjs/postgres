@@ -26,7 +26,11 @@ afterAll(async () => {
 const EXPAND = {
   [laterFile(1, "expand")]: "-- agboss:safety online-safe\nCREATE TABLE expanded (id integer);",
 };
-const CONTRACT = { [laterFile(2, "contract")]: "CREATE TABLE contracted (id integer);" };
+/** The step that stops the readers, as the `offset`-th file after the package's newest. */
+const contractAt = (offset: number) => ({
+  [laterFile(offset, "contract")]: "CREATE TABLE contracted (id integer);",
+});
+const CONTRACT = contractAt(1);
 
 const withFiles = (files: Record<string, string>) => migrationsIn(migrationsFolder(files));
 
@@ -87,7 +91,7 @@ describe("a step that stops the readers", () => {
 
     const error = await migrateWith(
       { url, onlineOnly: true },
-      withFiles({ ...EXPAND, ...CONTRACT }),
+      withFiles({ ...EXPAND, ...contractAt(2) }),
     ).then(
       () => undefined,
       (reason: unknown) => reason,
