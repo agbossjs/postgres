@@ -1,22 +1,31 @@
 import pg from "pg";
-import { afterAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { assertPeakUnder, PEAK_BOUND, sampleConnections } from "./connection-peak.js";
-import { serverUrl } from "./database.js";
+import { newSchemaName, onServer, serverUrl } from "./database.js";
 
 /**
  * agbossjs/agboss#978 AC1 — the suite's connection bound is enforced by the global setup, so the
  * sampler it uses is held to what it promises: it sees connections opened while it samples, it
- * reports the most at once (not the last count), and the bound refuses a peak over it by name.
+ * reports the most at once (not the last count), and the bound refuses a peak over it by name. The sampler counts one
+ * database, so the test has one of its own: on the suite's, the other files' connections opened and closed while it counted.
  */
 describe("agbossjs/agboss#978 AC1: the suite's peak of connections is counted and bounded", () => {
   const clients: pg.Client[] = [];
+  const database = newSchemaName();
+  const url = (): string => {
+    const own = new URL(serverUrl());
+    own.pathname = `/${database}`;
+    return own.toString();
+  };
+  beforeAll(() => onServer(`CREATE DATABASE ${database}`));
   afterAll(async () => {
     await Promise.all(clients.map((client) => client.end().catch(() => undefined)));
+    await onServer(`DROP DATABASE IF EXISTS ${database} WITH (FORCE)`);
   });
 
   const open = async (count: number): Promise<void> => {
     for (let index = 0; index < count; index += 1) {
-      const client = new pg.Client({ connectionString: serverUrl() });
+      const client = new pg.Client({ connectionString: url() });
       clients.push(client);
       await client.connect();
     }
@@ -26,17 +35,15 @@ describe("agbossjs/agboss#978 AC1: the suite's peak of connections is counted an
   };
 
   it("AC1: reports the most connections held at once, after they closed again", async () => {
-    const sampler = await sampleConnections(serverUrl());
-    const baseline = sampler.peak();
+    const sampler = await sampleConnections(url());
     await open(7);
-    // the sampler counts every 25 ms: hold them for several of its turns
-    await new Promise((resolve) => setTimeout(resolve, 200));
+    // held until a turn of the sampler saw them and itself, whenever it comes: the server paces the looks
+    while (sampler.peak() < 8) await onServer("SELECT pg_sleep(0.02)");
     await closeAll();
-    await new Promise((resolve) => setTimeout(resolve, 100));
 
     const peak = await sampler.stop();
 
-    expect(peak).toBeGreaterThanOrEqual(baseline + 7);
+    expect(peak).toBeGreaterThanOrEqual(8);
     expect(peak).toBe(sampler.peak());
   });
 
