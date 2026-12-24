@@ -3,6 +3,7 @@ import { existsSync } from "node:fs";
 import { promisify } from "node:util";
 import { describe, expect, it } from "vitest";
 import { freshSchema } from "../support/database.js";
+import { NEWEST_VERSION } from "../support/migration-folders.js";
 
 const run = promisify(execFile);
 const BIN = new URL("../../bin/agboss-postgres.js", import.meta.url).pathname;
@@ -26,7 +27,9 @@ describe("the agboss-postgres bin (a Kubernetes Job)", () => {
     );
 
     expect(first.stdout).toContain("applied 0001_baseline_0_1_2");
-    expect(second.stdout).toMatch(/nothing to apply: t_\w+ is at migration 2/);
+    expect(second.stdout).toMatch(
+      new RegExp(`nothing to apply: t_\\w+ is at migration ${String(NEWEST_VERSION)}\n`),
+    );
     expect(usage).toMatchObject({
       code: 2,
       stderr: expect.stringContaining("usage: agboss-postgres"),
