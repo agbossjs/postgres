@@ -2,7 +2,7 @@ import { LogLevel, type Clock, type Logger } from "@agboss/core";
 import type pg from "pg";
 import { z } from "zod";
 import { changesOf, rowsOf, type Queryable } from "../../connection/query.js";
-import { inPoolTransaction } from "../../connection/transaction.js";
+import { inLongTransaction } from "../../connection/transaction.js";
 import { ROOT_EXECUTION_QUEUE_DATA_MAP } from "../data-maps/service-maps.js";
 import { erasedRows } from "./erase-by-map.js";
 
@@ -37,91 +37,121 @@ const ofTrees = (root: string): string =>
 
 const Left = z.object({ tenant_id: z.string(), root: z.string() });
 
-/** Batches of `select`, each finished by `erase` in the transaction that locked it, until none is left; how much was erased. */
+/**
+ * Batches of `select`, each finished by `erase` in the transaction that locked it, until none is left; `erased` is told of each.
+ * The read looks at every kept row, so it has a retention's long bound, not a command's.
+ */
 async function inBatches(
   pool: pg.Pool,
   select: string,
   erase: (client: Queryable, trees: readonly (readonly string[])[]) => Promise<number>,
-): Promise<number> {
-  let total = 0;
+  erased: (count: number) => void,
+): Promise<void> {
   for (;;) {
-    const count = await inPoolTransaction(pool, async (client) => {
+    const count = await inLongTransaction(pool, async (client) => {
       const trees = (await rowsOf(client, select, [])).map((row) => Left.parse(row));
       if (trees.length === 0) return 0;
       return erase(client, [trees.map((tree) => tree.tenant_id), trees.map((tree) => tree.root)]);
     });
-    if (count === 0) return total;
-    total += count;
+    if (count === 0) return;
+    erased(count);
   }
 }
 
-/** What a sweep found of erased trees, and where. */
-interface Found {
-  readonly code: string;
+/** One clean-up: what it finishes, and the work, which says how much it erased as it goes. */
+interface CleanUp {
+  /** The start of its codes in the log. */
+  readonly source: "root-queue" | "execution-stream";
   readonly table: string;
   /** What is counted: rows of the table, or streams of it. */
   readonly unit: "rows" | "streams";
-  readonly count: number;
+  readonly run: (erased: (count: number) => void) => Promise<void>;
 }
 
-/** Says how much was left behind, when anything was; the count, for the sweep's own. */
-function told(logger: Logger, clock: Clock, found: Found): number {
-  const { code, table, unit, count } = found;
-  if (count > 0)
+/** An error by its class and the server's code; its text may quote a stored value, so it is not logged. */
+const kindOf = (error: unknown): string =>
+  error instanceof Error
+    ? [
+        error.name,
+        z.object({ code: z.union([z.string(), z.number()]) }).safeParse(error).data?.code,
+      ]
+        .filter((part) => part !== undefined)
+        .join(" ")
+    : typeof error;
+
+/**
+ * Runs a clean-up and says how much was left behind, when anything was; the count, for the sweep's own. It never rejects: a failure
+ * is logged and the next sweep tries again, because the retention that follows must run whatever happened here — a table that
+ * only grows would make the clean-up fail for good. What went before the failure is counted.
+ */
+async function cleanedUp(logger: Logger, clock: Clock, cleanUp: CleanUp): Promise<number> {
+  const { source, table, unit } = cleanUp;
+  const warn = (what: string, message: string, rows: number): void => {
     logger.write({
       level: LogLevel.Warn,
-      code,
-      message:
-        `${String(count)} ${unit} of ${table} belonged to erased trees and were erased now: their erasure had not removed them ` +
-        "(an instance of an older version ran it, or it is still running)",
+      code: `${source}.${what}`,
+      message,
       time: clock.now(),
-      attributes: { table, rows: count },
+      attributes: { table, rows },
     });
-  return count;
+  };
+  let total = 0;
+  try {
+    await cleanUp.run((count) => {
+      total += count;
+    });
+  } catch (error) {
+    warn(
+      "erasure-unfinished",
+      `${table} may still hold ${unit} of erased trees: the clean-up failed (${kindOf(error)}); the next sweep tries again`,
+      total,
+    );
+  }
+  if (total > 0)
+    warn(
+      "erasure-finished",
+      `${String(total)} ${unit} of ${table} belonged to erased trees and were erased now: their erasure had not removed them ` +
+        "(an instance of an older version ran it, or it is still running)",
+      total,
+    );
+  return total;
 }
 
 /** Erases what is left of erased trees in the root queue: a keyed row is tombstoned, any other deleted; how many. */
-export async function finishedRootQueue(
-  pool: pg.Pool,
-  logger: Logger,
-  clock: Clock,
-): Promise<number> {
-  const count = await inBatches(
-    pool,
-    leftOf(ROOT_QUEUE, "execution_id", " AND NOT kept.erased"),
-    (client, trees) =>
-      erasedRows(client, ROOT_EXECUTION_QUEUE_DATA_MAP, ROOT_QUEUE, {
-        sql: ofTrees("execution_id"),
-        values: trees,
-      }),
-  );
-  return told(logger, clock, {
-    code: "root-queue.erasure-finished",
+export const finishedRootQueue = (pool: pg.Pool, logger: Logger, clock: Clock): Promise<number> =>
+  cleanedUp(logger, clock, {
+    source: "root-queue",
     table: ROOT_QUEUE,
     unit: "rows",
-    count,
+    run: (erased) =>
+      inBatches(
+        pool,
+        leftOf(ROOT_QUEUE, "execution_id", " AND NOT kept.erased"),
+        (client, trees) =>
+          erasedRows(client, ROOT_EXECUTION_QUEUE_DATA_MAP, ROOT_QUEUE, {
+            sql: ofTrees("execution_id"),
+            values: trees,
+          }),
+        erased,
+      ),
   });
-}
 
 /** Deletes the streams of erased trees, the events before their head; how many streams. */
-export async function finishedStreams(
-  pool: pg.Pool,
-  logger: Logger,
-  clock: Clock,
-): Promise<number> {
+export const finishedStreams = (pool: pg.Pool, logger: Logger, clock: Clock): Promise<number> => {
   const where = ofTrees("root_execution_id");
-  const count = await inBatches(
-    pool,
-    leftOf(STREAM_HEADS, "root_execution_id", ""),
-    async (client, trees) => {
-      await changesOf(client, `DELETE FROM ${STREAM_EVENTS} WHERE ${where}`, trees);
-      return changesOf(client, `DELETE FROM ${STREAM_HEADS} WHERE ${where}`, trees);
-    },
-  );
-  return told(logger, clock, {
-    code: "execution-stream.erasure-finished",
+  return cleanedUp(logger, clock, {
+    source: "execution-stream",
     table: STREAM_HEADS,
     unit: "streams",
-    count,
+    run: (erased) =>
+      inBatches(
+        pool,
+        leftOf(STREAM_HEADS, "root_execution_id", ""),
+        async (client, trees) => {
+          await changesOf(client, `DELETE FROM ${STREAM_EVENTS} WHERE ${where}`, trees);
+          return changesOf(client, `DELETE FROM ${STREAM_HEADS} WHERE ${where}`, trees);
+        },
+        erased,
+      ),
   });
-}
+};

@@ -4,7 +4,6 @@
  */
 import { VirtualClock } from "@agboss/core/testing";
 import { describe, expect, it } from "vitest";
-import { DEFAULT_COMMAND_TIMEOUT } from "../../src/connection/settings.js";
 import { PostgresRootExecutionQueueRepository } from "../../src/index.js";
 import { TestApplicationContext } from "../support/application-context.js";
 import { onSchema, testDatabase } from "../support/database.js";
@@ -18,6 +17,8 @@ const sql = async (text: string, values: unknown[] = []): Promise<Record<string,
 const LONG_AGO = new Date(0);
 /** What the sweep's cost is measured on (agbossjs/agboss#1628): it has no index of erased trees, it looks at the kept rows. */
 const KEPT = 100_000;
+/** Far below the bound of one command (10 s): a bad plan shows here, long before it costs a sweep its time. */
+const SWEEP_LIMIT = 2_000;
 /** The root queue of an instance on empty tables, and what it logs. */
 async function rootQueue() {
   await sql(
@@ -34,7 +35,7 @@ async function rootQueue() {
 }
 
 describe("the cost of the sweep", () => {
-  it("a sweep over 100,000 kept roots, none of an erased tree, ends within one command's timeout", async () => {
+  it("a sweep over 100,000 kept roots, none of an erased tree, ends within two seconds", async () => {
     const { queue, logger } = await rootQueue();
     await sql(
       `INSERT INTO agboss_root_execution_queue
@@ -56,6 +57,6 @@ describe("the cost of the sweep", () => {
     );
     expect(swept).toBe(0);
     expect(logger.entries).toEqual([]);
-    expect(elapsed).toBeLessThan(DEFAULT_COMMAND_TIMEOUT);
+    expect(elapsed).toBeLessThan(SWEEP_LIMIT);
   });
 });

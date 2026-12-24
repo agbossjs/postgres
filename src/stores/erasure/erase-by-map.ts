@@ -8,7 +8,7 @@ import {
   type ErasureTarget,
   type StoreErasure,
 } from "@agboss/core";
-import { changesOf, type Queryable } from "../../connection/query.js";
+import { changesOf, rowsOf, type Queryable } from "../../connection/query.js";
 import { inLongTransaction } from "../../connection/transaction.js";
 import type pg from "pg";
 import { CHILDREN, reachOf, wheresOf, type Reach } from "./erase-select.js";
@@ -82,6 +82,27 @@ const untouched = (collection: DataMapCollection): string =>
         .map((column) => `${column} IS NOT NULL`)
         .join(" OR ")})`;
 
+/**
+ * The rows of a collection two of the package's transactions lock several of, locked before they are written, in the one order
+ * both use (`root-queue-withdraw.ts`): an erasure and a withdrawal of one thread wait for each other and never deadlock. An order
+ * within each write is not enough: the roots with no business key are deleted in one pass and the keyed ones tombstoned in the next.
+ */
+const LOCKED_FIRST: Readonly<Record<string, string>> = {
+  agboss_root_execution_queue: `ORDER BY queued_at, execution_id COLLATE "C" FOR UPDATE`,
+};
+
+/** Locks the rows `wheres` select in the collection's order, when it has one. */
+async function lockedInOrder(
+  database: Queryable,
+  name: string,
+  wheres: readonly { readonly sql: string; readonly values: readonly unknown[] }[],
+): Promise<void> {
+  const order = LOCKED_FIRST[name];
+  if (order === undefined) return;
+  for (const where of wheres)
+    await rowsOf(database, `SELECT 1 FROM ${name} WHERE ${where.sql} ${order}`, where.values);
+}
+
 /** Applies one collection's action to the rows `where` selects; the number of rows it touched. */
 function applied(
   database: Queryable,
@@ -153,6 +174,7 @@ export async function erasedByMap(
       notSelected.push(name);
       continue;
     }
+    await lockedInOrder(database, name, wheres);
     await deletedAnyway(database, name, wheres, erased);
     let count = 0;
     for (const where of wheres) count += await applied(database, { name, collection }, where);

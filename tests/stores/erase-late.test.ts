@@ -7,6 +7,7 @@ import {
   ExecutionRecordStatus,
   LogLevel,
   type QueuedRootExecution,
+  type RootExecutionQueueRepository,
   type SequencedExecutionEvent,
 } from "@agboss/core";
 import { VirtualClock } from "@agboss/core/testing";
@@ -115,6 +116,19 @@ const streamRoots = async () => ({
   ).map((row) => row.root),
 });
 
+/** A root that a worker answered. */
+async function endedRoot(queue: RootExecutionQueueRepository): Promise<void> {
+  await queue.enqueue(rootOf("ended"));
+  const claimed = await queue.claimNextQueued();
+  expect(claimed?.executionId).toBe("ended");
+  await queue.completeIfClaimed(
+    "default",
+    "ended",
+    claimed?.claimedAt ?? LONG_AGO,
+    ExecutionRecordStatus.Answered,
+  );
+}
+
 describe("the sweep finishes an erasure an older version ran", () => {
   it("of the root queue: a keyed root is tombstoned, any other deleted; another tree and another tenant keep theirs", async () => {
     const { queue, logger } = await stores();
@@ -178,15 +192,7 @@ describe("the sweep finishes an erasure an older version ran", () => {
   it("more than one batch is finished in one sweep, and the expired rows of the same sweep are counted with it", async () => {
     const { queue, logger } = await stores();
     await plantedErased(MORE_THAN_A_BATCH);
-    await queue.enqueue(rootOf("ended"));
-    const claimed = await queue.claimNextQueued();
-    expect(claimed?.executionId).toBe("ended");
-    await queue.completeIfClaimed(
-      "default",
-      "ended",
-      claimed?.claimedAt ?? LONG_AGO,
-      ExecutionRecordStatus.Answered,
-    );
+    await endedRoot(queue);
 
     expect(await queue.deleteExpiredBefore(FAR_AHEAD)).toBe(MORE_THAN_A_BATCH + 1);
 
@@ -209,5 +215,52 @@ describe("the sweep finishes an erasure an older version ran", () => {
 
     expect(swept).toBe(1);
     expect(await queue.deleteExpiredBefore(LONG_AGO)).toBe(1);
+  });
+
+  it("a clean-up that fails is logged and stops nothing: the expired rows and streams of the same sweep still go", async () => {
+    const { queue, streams, logger } = await stores();
+    await endedRoot(queue);
+    await streams.appendBatch(treeOf("old"), [eventOf("old")], {
+      maxEventsPerTree: 10,
+      expiresAt: new Date("2026-01-06T00:00:00.000Z"),
+    });
+    await sql("ALTER TABLE agboss_tree_fences RENAME TO hidden_fences");
+    try {
+      expect(await queue.deleteExpiredBefore(FAR_AHEAD)).toBe(1);
+      expect(await streams.deleteExpired(FAR_AHEAD, () => Promise.resolve(true))).toBe(1);
+    } finally {
+      await sql("ALTER TABLE hidden_fences RENAME TO agboss_tree_fences");
+    }
+
+    expect(await streamRoots()).toEqual({ heads: [], events: [] });
+    expect(logger.entries).toMatchObject([
+      { code: "root-queue.erasure-unfinished", attributes: { rows: 0 } },
+      { code: "execution-stream.erasure-unfinished", attributes: { rows: 0 } },
+    ]);
+    expect(await queue.deleteExpiredBefore(LONG_AGO)).toBe(0);
+    expect(logger.entries).toHaveLength(2);
+  });
+
+  it("what went before a failure is counted: a later batch that fails does not hide the first", async () => {
+    const { queue, logger } = await stores();
+    await plantedErased(MORE_THAN_A_BATCH);
+    // in the order of the text the last one of them, so of the second batch
+    await sql(`CREATE FUNCTION refuse_planted() RETURNS trigger LANGUAGE plpgsql AS $$
+      BEGIN IF OLD.execution_id = 'planted-99' THEN RAISE EXCEPTION 'refused planted-99'; END IF; RETURN OLD; END $$`);
+    await sql(`CREATE TRIGGER refuse_planted BEFORE DELETE ON agboss_root_execution_queue
+      FOR EACH ROW EXECUTE FUNCTION refuse_planted()`);
+    try {
+      expect(await queue.deleteExpiredBefore(LONG_AGO)).toBe(200);
+    } finally {
+      await sql("DROP TRIGGER refuse_planted ON agboss_root_execution_queue");
+      await sql("DROP FUNCTION refuse_planted()");
+    }
+
+    expect(logger.entries).toMatchObject([
+      { code: "root-queue.erasure-unfinished", attributes: { rows: 200 } },
+      { code: "root-queue.erasure-finished", attributes: { rows: 200 } },
+    ]);
+    expect(JSON.stringify(logger.entries)).not.toContain("refused planted");
+    expect(await queue.deleteExpiredBefore(LONG_AGO)).toBe(MORE_THAN_A_BATCH - 200);
   });
 });
