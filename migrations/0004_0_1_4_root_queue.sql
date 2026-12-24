@@ -1,5 +1,5 @@
 -- agboss:safety online-safe
--- agboss:min-reader 3
+-- agboss:min-reader 2
 -- The durable queue of root executions (agbossjs/agboss#1614, ADR-0045): every root `app.enqueue` accepted — claimed by one
 -- worker, kept `Cancelled` with no payload when withdrawn under a business key, tombstoned by an erasure. A new table and
 -- its indexes: a 0.1.3 instance never reads or writes it, so the step is online-safe. Every statement is IF NOT EXISTS.

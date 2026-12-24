@@ -1,5 +1,5 @@
 -- agboss:safety online-safe
--- agboss:min-reader 4
+-- agboss:min-reader 2
 -- The execution streams (agbossjs/agboss#1613): a head per tree (the ring buffer's first and last sequence, whether the tree
 -- ended, when its stream may go) and its events, the event as JSON text beside the columns it is read and erased by. Two new
 -- tables and their indexes: a 0.1.3 instance never reads or writes them, so the step is online-safe. Every statement is

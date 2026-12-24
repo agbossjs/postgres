@@ -3,7 +3,7 @@ import type pg from "pg";
 import { z } from "zod";
 import { changesOf, firstRowOf, rowsOf } from "../../connection/query.js";
 import { inPoolTransaction } from "../../connection/transaction.js";
-import { SHARE_LOCK } from "../tree-fence.js";
+import { heldErased, SHARE_LOCK } from "../tree-fence.js";
 import { INSERT, rootOf, valuesOf } from "./root-queue-rows.js";
 
 /**
@@ -18,19 +18,16 @@ const ErasedRow = z.object({ is_erased: z.boolean() });
 const LOCK_KEY = "SELECT pg_advisory_xact_lock(hashtextextended($1, 1614))";
 
 /**
- * Whether the root's tree was erased: its fence row says so; nothing of it is written then. The row, when there is one, is
- * share-locked to the end of the transaction, so an erasure (which locks it `FOR UPDATE`) either is read here or waits for the
- * insert and then erases it.
+ * Whether the tree of a root already queued was erased: its fence row says so. The row, when there is one, is share-locked to
+ * the end of the transaction. None is seeded: nothing of that root is written here, and its key may be held by a writer
+ * waiting for the business key this transaction holds.
  */
-async function isErased(
-  client: pg.PoolClient,
-  root: Pick<QueuedRootExecution, "tenantId" | "executionId">,
-): Promise<boolean> {
+async function isErased(client: pg.PoolClient, stored: QueuedRootExecution): Promise<boolean> {
   const row = await firstRowOf(
     client,
     `SELECT erased_at IS NOT NULL AS is_erased FROM agboss_tree_fences
      WHERE tenant_id = $1 AND root_execution_id = $2 ${SHARE_LOCK}`,
-    [root.tenantId, root.executionId],
+    [stored.tenantId, stored.executionId],
   );
   return row !== undefined && ErasedRow.parse(row).is_erased;
 }
@@ -101,7 +98,9 @@ async function savedIn(
   root: QueuedRootExecution,
   now: Date,
 ): Promise<EnqueueRootOutcome> {
-  if (await isErased(client, root)) return { kind: "erased" };
+  // held to the commit, fence row or none: an erasure is either read here, or waits for the insert and then erases it
+  if (await heldErased(client, { tenantId: root.tenantId, rootExecutionId: root.executionId }))
+    return { kind: "erased" };
   for (const key of keysOf(root))
     await firstRowOf(client, LOCK_KEY, [JSON.stringify(["root-key", root.tenantId, key])]);
   const same = await sameRoot(client, root);
