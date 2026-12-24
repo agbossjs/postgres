@@ -6,6 +6,7 @@ import {
   instanceOn,
   intentOf,
   keyAt,
+  NEIGHBOURS,
   ORDERS,
   ownerOf,
   stateOf,
@@ -20,11 +21,11 @@ import {
 const database = testDatabase();
 
 describe("an outbound call of one business key from two steps of a new secret's rollout", () => {
-  it.each(ORDERS)(
+  it.each(NEIGHBOURS)(
     "both looked and found none, then both record the intent: one does (first: %s; then: %s)",
     async (one, other) => {
       const [a, b] = [instanceOn(database.url()), instanceOn(database.url())];
-      const order = `looked-${one}`;
+      const order = `looked-${one}-${other}`;
       const first = await keyAt(a, one, { root: `${order}-a`, order });
       const second = await keyAt(b, other, { root: `${order}-b`, order });
       expect(await a.calls.findByKey(first)).toBeUndefined();

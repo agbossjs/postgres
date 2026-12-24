@@ -22,23 +22,46 @@ import { connectionTo } from "../support/stores.js";
  * key under its current secret and under the previous one, so the two hold the same pair the other way round.
  */
 
-/** Which secret an instance writes under: the old one (step 1, the new one known as previous) or the new one (step 2). */
+/** Which secret an instance writes under, and which other one it knows. */
 export enum Step {
+  Before = "writes under the old secret, knows no other",
   Prepared = "writes under the old secret, knows the new one",
   Rotated = "writes under the new secret, knows the old one",
+  After = "writes under the new secret, knows no other",
 }
 
-/** The two steps in both orders: whichever comes first, the other finds its work. */
+/** The two steps that write under different secrets, in both orders: whichever comes first, the other finds its work. */
 export const ORDERS: readonly (readonly [Step, Step])[] = [
   [Step.Prepared, Step.Rotated],
   [Step.Rotated, Step.Prepared],
 ];
 
+/** Every two steps that run side by side in a rollout, in both orders: an instance that knows one secret beside one that knows both. */
+export const NEIGHBOURS: readonly (readonly [Step, Step])[] = [
+  ...ORDERS,
+  [Step.Before, Step.Prepared],
+  [Step.Prepared, Step.Before],
+  [Step.After, Step.Rotated],
+  [Step.Rotated, Step.After],
+];
+
 /** The digests an instance at `step` holds of the business key `order`. */
-const digestsAt = (step: Step, order: string) =>
-  step === Step.Prepared
-    ? { businessKey: `old-${order}`, previousBusinessKey: `new-${order}` }
-    : { businessKey: `new-${order}`, previousBusinessKey: `old-${order}` };
+function digestsAt(
+  step: Step,
+  order: string,
+): { readonly businessKey: string; readonly previousBusinessKey?: string } {
+  const [old, next] = [`old-${order}`, `new-${order}`];
+  switch (step) {
+    case Step.Before:
+      return { businessKey: old };
+    case Step.Prepared:
+      return { businessKey: old, previousBusinessKey: next };
+    case Step.Rotated:
+      return { businessKey: next, previousBusinessKey: old };
+    case Step.After:
+      return { businessKey: next };
+  }
+}
 
 /** One instance's stores. */
 export interface Instance {

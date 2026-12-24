@@ -4,7 +4,7 @@ import { describe, expect, it } from "vitest";
 import { requirePostgresTransaction } from "../../src/index.js";
 import { testDatabase } from "../support/database.js";
 import { blockedBefore } from "./pause-locks.js";
-import { instanceOn, keyAt, ORDERS, Step, tenantErasure } from "./rotation-support.js";
+import { instanceOn, keyAt, NEIGHBOURS, Step, tenantErasure } from "./rotation-support.js";
 
 /**
  * One fenced effect of one business key while its `idempotencySecret` is replaced instance by instance
@@ -21,11 +21,11 @@ async function pidOfWork(): Promise<number> {
 }
 
 describe("a fenced effect of one business key from two steps of a new secret's rollout", () => {
-  it.each(ORDERS)(
+  it.each(NEIGHBOURS)(
     "at the same moment, the first inside its work: the second waits for it and replays (first: %s; then: %s)",
     async (one, other) => {
       const [a, b] = [instanceOn(database.url()), instanceOn(database.url())];
-      const order = `race-${one}`;
+      const order = `race-${one}-${other}`;
       const first = await keyAt(a, one, { root: `${order}-a`, order });
       const second = await keyAt(b, other, { root: `${order}-b`, order });
       const ran: string[] = [];
