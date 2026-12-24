@@ -88,4 +88,11 @@ describe("the package's own migrations", () => {
     expect(steer).toMatchObject({ safety: MigrationSafety.StopRequired, minReaderVersion: 2 });
     expect(workers).toMatchObject({ safety: MigrationSafety.OnlineSafe, minReaderVersion: 2 });
   });
+
+  it("the root queue and the execution streams are stop-required: a 0.1.3 instance beside them would erase neither", () => {
+    const [, , , rootQueue, streams] = migrationsIn();
+
+    expect(rootQueue).toMatchObject({ safety: MigrationSafety.StopRequired, minReaderVersion: 4 });
+    expect(streams).toMatchObject({ safety: MigrationSafety.StopRequired, minReaderVersion: 5 });
+  });
 });
