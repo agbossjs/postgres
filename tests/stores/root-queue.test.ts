@@ -1,11 +1,21 @@
-import { ErasureKind, ExecutionRecordStatus, type ErasureTarget } from "@agboss/core";
+import {
+  ErasureKind,
+  ExecutionRecordStatus,
+  StoreClock,
+  StoreTimeSource,
+  type ErasureTarget,
+} from "@agboss/core";
 import { VirtualClock } from "@agboss/core/testing";
 import { describe, expect, it } from "vitest";
-import { PostgresRootExecutionQueueRepository } from "../../src/index.js";
+import {
+  PostgresExecutionLeaseRepository,
+  PostgresRootExecutionQueueRepository,
+} from "../../src/index.js";
 import { TestApplicationContext } from "../support/application-context.js";
 import { RecordingLogger } from "../support/recording-logger.js";
 import { onSchema, testDatabase } from "../support/database.js";
 import { connectionTo, connectionsScopedTo } from "../support/stores.js";
+import { blockedBefore, openTransaction, pidOf } from "./pause-locks.js";
 import { queuedRoot } from "./root-queue-rows.js";
 
 /**
@@ -155,6 +165,124 @@ describe("the erasure of a scope", () => {
     expect((await queue.eraseData(tenantErasure("erased-tenant"))).tombstoned).toEqual({
       agboss_root_execution_queue: 0,
     });
+  });
+});
+
+const leasesOn = () =>
+  new PostgresExecutionLeaseRepository(
+    connectionTo(database.url(), 2),
+    new StoreClock(StoreTimeSource.Test, new VirtualClock()),
+    new TestApplicationContext("instance-eraser"),
+  );
+
+/** The backend that waits for a lock the session `holder` holds. */
+async function waiterOf(holder: number): Promise<number> {
+  for (;;) {
+    const [row] = await sql(
+      "SELECT pid FROM pg_stat_activity WHERE $1 = ANY(pg_blocking_pids(pid)) LIMIT 1",
+      [holder],
+    );
+    if (row !== undefined) return Number(row.pid);
+  }
+}
+
+describe("an enqueue racing the erasure of its tree, which has no fence row yet", () => {
+  it("an erasure waits for an enqueue stopped between its check and its insert, then erases the root", async () => {
+    const queue = queueOf("instance-1");
+    const tree = { tenantId: "race-1", rootExecutionId: "r-race" };
+    const stopped = await openTransaction(database.url());
+    try {
+      // the enqueue checked the fence and now waits for its business key, which this session holds
+      await stopped.query("SELECT pg_advisory_xact_lock(hashtextextended($1, 1614))", [
+        JSON.stringify(["root-key", "race-1", "key-race"]),
+      ]);
+      const enqueued = queue.enqueue(
+        queuedRoot("r-race", {
+          tenantId: "race-1",
+          idempotencyKeyDigest: "key-race",
+          fingerprint: "print-1",
+        }),
+      );
+      const writer = await waiterOf(await pidOf(stopped));
+      const marked = leasesOn().markErased(tree);
+
+      expect(await blockedBefore(database.url(), writer, marked)).toBe(true);
+      await stopped.query("COMMIT");
+
+      expect((await enqueued).kind).toBe("enqueued");
+      expect(await marked).toBe(true);
+    } finally {
+      await stopped.end();
+    }
+    await queue.eraseData(tenantErasure("race-1"));
+    expect(await queue.findByTenantIdAndExecutionId("race-1", "r-race")).toMatchObject({
+      payload: null,
+      erased: true,
+    });
+  });
+
+  it("an enqueue waits for an erasure still marking the tree, then is refused and writes nothing", async () => {
+    const queue = queueOf("instance-1");
+    const erasure = await openTransaction(database.url());
+    try {
+      await erasure.query(
+        "INSERT INTO agboss_tree_fences (tenant_id, root_execution_id, erased_at) VALUES ('race-2', 'r-race', now())",
+      );
+      const enqueued = queue.enqueue(queuedRoot("r-race", { tenantId: "race-2" }));
+
+      expect(await blockedBefore(database.url(), await pidOf(erasure), enqueued)).toBe(true);
+      await erasure.query("COMMIT");
+
+      expect(await enqueued).toEqual({ kind: "erased" });
+    } finally {
+      await erasure.end();
+    }
+    expect(await queue.findByTenantIdAndExecutionId("race-2", "r-race")).toBeUndefined();
+  });
+
+  it("an enqueue leaves no fence row of a tree that never ran, and keeps one that was there", async () => {
+    const queue = queueOf("instance-1");
+    await sql(
+      "INSERT INTO agboss_tree_fences (tenant_id, root_execution_id, owner_id) VALUES ('race-3', 'r-claimed', 'ann')",
+    );
+    await queue.enqueue(queuedRoot("r-new", { tenantId: "race-3" }));
+    await queue.enqueue(queuedRoot("r-claimed", { tenantId: "race-3" }));
+
+    expect(
+      await sql(
+        "SELECT root_execution_id, owner_id FROM agboss_tree_fences WHERE tenant_id = 'race-3'",
+      ),
+    ).toEqual([{ root_execution_id: "r-claimed", owner_id: "ann" }]);
+  });
+});
+
+describe("an owner's erasure and the rows that name no owner", () => {
+  it("takes one in a thread the owner holds, and leaves another owner's there and any in a thread it does not hold", async () => {
+    const queue = queueOf("instance-1");
+    const tenantId = "ownerless";
+    await sql(
+      `INSERT INTO agboss_tree_fences (tenant_id, root_execution_id, owner_id, thread_id)
+       VALUES ('ownerless', 'r-ann', 'ann', 'thread-ann')`,
+    );
+    const rows = {
+      "r-unnamed": { threadId: "thread-ann" },
+      "r-empty": { threadId: "thread-ann", ownerId: "" },
+      "r-bob": { threadId: "thread-ann", ownerId: "bob" },
+      "r-elsewhere": { threadId: "thread-other" },
+    };
+    for (const [id, fields] of Object.entries(rows))
+      await queue.enqueue(queuedRoot(id, { tenantId, ...fields }));
+
+    await queue.eraseData({
+      scope: { kind: ErasureKind.Owner, tenantId, ownerId: "ann" },
+      keys: () => Promise.resolve({ roots: [], threads: [] }),
+    });
+
+    expect(
+      await sql(
+        `SELECT execution_id FROM agboss_root_execution_queue WHERE tenant_id = 'ownerless' ORDER BY execution_id`,
+      ),
+    ).toEqual([{ execution_id: "r-bob" }, { execution_id: "r-elsewhere" }]);
   });
 });
 

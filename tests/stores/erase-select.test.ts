@@ -109,11 +109,11 @@ describe("wheresOf", () => {
     expect(wheresOf("unknown", map, scope, undefined)).toBeUndefined();
   });
 
-  it("an owner reaches a row by its tree, any execution of it, its own key and, with no owner column, a thread it holds", () => {
+  it("an owner reaches a row by its tree, any execution of it, its own key and a thread it holds — with an owner column, only a row that names none", () => {
     expect(wheresOf("by_all", map, owner.scope, owner)).toEqual([
       {
-        sql: "tenant_id = $1 AND (root_id = ANY($2::text[]) OR exec_id = ANY($3::text[]) OR owner_id = $4)",
-        values: ["acme", ["r1"], ["e1", "e2"], "ann"],
+        sql: "tenant_id = $1 AND (root_id = ANY($2::text[]) OR exec_id = ANY($3::text[]) OR owner_id = $4 OR (thread_id = ANY($5::text[]) AND COALESCE(owner_id, '') = ''))",
+        values: ["acme", ["r1"], ["e1", "e2"], "ann", ["t1"]],
       },
     ]);
     expect(wheresOf("by_thread", map, owner.scope, owner)).toEqual([
