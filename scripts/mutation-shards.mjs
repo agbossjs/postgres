@@ -58,7 +58,10 @@ export const SHARDS = {
       "src/connection/ambient.ts",
       "src/stores/outbound-calls/outbound-call-lookup.ts",
       "src/stores/key-entry.ts",
+      // the lock on both digests of a business key while a secret is replaced (agbossjs/agboss#1628)
+      "src/stores/business-key-digests.ts",
       "src/stores/postgres-outbound-call.repository.ts",
+      "src/stores/outbound-calls/outbound-call-move.ts",
       "src/stores/outbound-calls/outbound-call-rows.ts",
       "src/stores/outbound-call-pages.ts",
     ],
