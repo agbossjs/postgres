@@ -3,7 +3,12 @@ import { PostgresLiveLeasesError } from "../../src/index.js";
 import { migrationsIn } from "../../src/migrations/files.js";
 import { migrateWith } from "../../src/migrations/migrate.js";
 import { freshSchema, onSchema } from "../support/database.js";
-import { laterFile, migrationsFolder, versionNameOf } from "../support/migration-folders.js";
+import {
+  laterFile,
+  migrationsFolder,
+  NEWEST_VERSION,
+  versionNameOf,
+} from "../support/migration-folders.js";
 import { historyOf } from "../support/schema-dump.js";
 
 /**
@@ -87,7 +92,7 @@ describe("#1104: migrate refuses while an execution lease is live", () => {
 
     const report = await migrateWith({ url }, withNext());
 
-    expect(report.applied.map((migration) => migration.version)).toEqual([3]);
+    expect(report.applied.map((migration) => migration.version)).toEqual([NEWEST_VERSION + 1]);
   });
 
   it("AC3: allowLiveLeases: true migrates over a live lease", async () => {
@@ -96,7 +101,7 @@ describe("#1104: migrate refuses while an execution lease is live", () => {
 
     const report = await migrateWith({ url, allowLiveLeases: true }, withNext());
 
-    expect(report.applied.map((migration) => migration.version)).toEqual([3]);
+    expect(report.applied.map((migration) => migration.version)).toEqual([NEWEST_VERSION + 1]);
   });
 
   it("AC4: nothing to apply is a no-op with live leases", async () => {
@@ -111,6 +116,8 @@ describe("#1104: migrate refuses while an execution lease is live", () => {
   it("AC5: a database with no history (the first migrate) has no leases to look at", async () => {
     const report = await migrateWith({ url: await freshSchema() }, migrationsIn());
 
-    expect(report.applied.map((migration) => migration.version)).toEqual([1, 2]);
+    expect(report.applied.map((migration) => migration.version)).toEqual(
+      migrationsIn().map((migration) => migration.version),
+    );
   });
 });
