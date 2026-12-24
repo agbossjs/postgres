@@ -17,6 +17,7 @@ import {
 import type { CodecBlocked, RootClaimCodecs } from "@agboss/core/stores";
 import { listenerOf, PostgresConnection } from "../connection/postgres-connection.js";
 import { changesOf, firstRowOf } from "../connection/query.js";
+import { inLongTransaction } from "../connection/transaction.js";
 import { ROOT_EXECUTION_QUEUE_DATA_MAP } from "./data-maps/service-maps.js";
 import { erasingOn } from "./erasure/erase-by-map.js";
 import { finishedRootQueue } from "./erasure/erase-late.js";
@@ -192,12 +193,15 @@ export class PostgresRootExecutionQueueRepository extends RootExecutionQueueRepo
   /** The sweep: first what an older version's erasure left here (`erase-late.ts`), whatever the cutoff; then the expired rows. */
   async deleteExpiredBefore(cutoff: Date): Promise<number> {
     const late = await finishedRootQueue(this.connection.pool, this.logger, this.clock);
-    const expired = await changesOf(
-      this.connection.pool,
-      `DELETE FROM agboss_root_execution_queue WHERE ended_at IS NOT NULL AND ended_at < $1
-         AND (idempotency_key_digest IS NULL
-              OR (idempotency_expires_at IS NOT NULL AND idempotency_expires_at <= $1))`,
-      [cutoff],
+    // one statement for the whole backlog, so a retention's long bound: under a command's it could be cancelled for ever
+    const expired = await inLongTransaction(this.connection.pool, (client) =>
+      changesOf(
+        client,
+        `DELETE FROM agboss_root_execution_queue WHERE ended_at IS NOT NULL AND ended_at < $1
+           AND (idempotency_key_digest IS NULL
+                OR (idempotency_expires_at IS NOT NULL AND idempotency_expires_at <= $1))`,
+        [cutoff],
+      ),
     );
     return late + expired;
   }

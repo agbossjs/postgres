@@ -86,6 +86,8 @@ const untouched = (collection: DataMapCollection): string =>
  * The rows of a collection two of the package's transactions lock several of, locked before they are written, in the one order
  * both use (`root-queue-withdraw.ts`): an erasure and a withdrawal of one thread wait for each other and never deadlock. An order
  * within each write is not enough: the roots with no business key are deleted in one pass and the keyed ones tombstoned in the next.
+ * The retention's delete and the release of an experiment's roots do not follow this order yet: one of them may still end in a
+ * deadlock with an erasure, which rolls one of the two back and loses nothing.
  */
 const LOCKED_FIRST: Readonly<Record<string, string>> = {
   agboss_root_execution_queue: `ORDER BY queued_at, execution_id COLLATE "C" FOR UPDATE`,
